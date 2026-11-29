@@ -14,6 +14,27 @@ namespace node_style {
 
 inline constexpr Clay_Color TEXT_COLOR = {20, 20, 20, 255};
 inline constexpr Clay_Color PLACEHOLDER_COLOR = {170, 170, 170, 255};
+// Text after a % (a comment, which the program skips).
+inline constexpr Clay_Color COMMENT_COLOR = {125, 125, 125, 255};
+
+// The color Text() draws in: TEXT_COLOR, except inside a TextColorScope.
+inline Clay_Color currentTextColor = TEXT_COLOR;
+
+// Draws the text of everything rendered while it exists in `color`.
+class TextColorScope {
+public:
+    explicit TextColorScope(Clay_Color color) : previous_(currentTextColor) {
+        currentTextColor = color;
+    }
+    ~TextColorScope() {
+        currentTextColor = previous_;
+    }
+    TextColorScope(const TextColorScope&) = delete;
+    TextColorScope& operator=(const TextColorScope&) = delete;
+
+private:
+    Clay_Color previous_;
+};
 
 // Font size multipliers for nested content.
 inline constexpr float FRACTION_SCALE = 0.85f;  // numerator and denominator
@@ -34,10 +55,12 @@ inline float RuleThickness(float fontSize) {
     return std::max(1.0f, std::round(fontSize / 18.0f));
 }
 
-// A run of text in the document font. `text` must stay alive until the frame
-// has been rendered (node-owned strings or literals are fine).
+// A run of text in the document font (or `fontId`, e.g. FONT_MATH for
+// symbols). `text` must stay alive until the frame has been rendered
+// (node-owned strings or literals are fine).
 void Text(std::string_view text,
-          float fontSize);
+          float fontSize,
+          std::uint16_t fontId = 0);
 
 // Grey box shown in place of an empty argument or cell, so it stays visible
 // and clickable.
@@ -67,7 +90,7 @@ void Slot(bool outlined,
 }
 
 // Custom elements that stretch to their laid-out height.
-enum class Delimiter { PAREN, BRACKET, BRACE, BAR, DOUBLE_BAR };
+enum class Delimiter { PAREN, BRACKET, BRACE, BAR, DOUBLE_BAR, FLOOR, CEIL, ANGLE };
 void Radical(float fontSize);
 void DelimiterSymbol(Delimiter kind,
                      bool right,

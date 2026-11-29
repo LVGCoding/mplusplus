@@ -2,6 +2,8 @@
 
 #include "layout_common.h"
 #include "layout_state.h"
+#include "math/BigOpNode.h"
+#include "math/DelimNode.h"
 #include "math/ExpoNode.h"
 #include "math/FracNode.h"
 #include "math/GraphNode.h"
@@ -9,7 +11,8 @@
 #include "math/LineNode.h"
 #include "math/MatrixNode.h"
 #include "math/SqrtNode.h"
-#include "math/SumNode.h"
+#include "math/SubNode.h"
+#include "math/SymbolNode.h"
 #include "math/TableNode.h"
 
 #include <functional>
@@ -33,7 +36,7 @@ struct MathMenuItem {
 // Insert `node` at the cursor of the active M++ file (no-op for other files).
 inline void InsertIntoActiveFile(Editor& editor,
                                  std::unique_ptr<EditorNode> node) {
-    auto* file = dynamic_cast<FileMpp*>(editor.ActiveFile());
+    auto* file = dynamic_cast<FileMpp*>(editor.ActiveTab());
     if (file && file->InsertNode(std::move(node))) {
         ResetEditorCursorBlink();
     }
@@ -44,15 +47,7 @@ inline std::unique_ptr<EditorNode> MakeMathFrac() {
 }
 
 inline std::unique_ptr<EditorNode> MakeMathExpo() {
-    return std::make_unique<ExpoNode>(
-        std::make_unique<LineNode>(), std::make_unique<LineNode>());
-}
-
-inline std::unique_ptr<EditorNode> MakeMathSum() {
-    return std::make_unique<SumNode>(
-        std::make_unique<LineNode>(),
-        std::make_unique<LineNode>(),
-        std::make_unique<LineNode>());
+    return std::make_unique<ExpoNode>(std::make_unique<LineNode>());
 }
 
 inline std::unique_ptr<EditorNode> MakeMathSqrt() {
@@ -75,6 +70,30 @@ inline std::function<std::unique_ptr<EditorNode>()> MakeMathMatrix(const char* e
         }
         return std::make_unique<MatrixNode>(environment, std::move(rows));
     };
+}
+
+inline std::function<std::unique_ptr<EditorNode>()> MakeMathDelim(DelimNode::Kind kind) {
+    return [kind]() -> std::unique_ptr<EditorNode> {
+        return std::make_unique<DelimNode>(kind, std::make_unique<LineNode>());
+    };
+}
+
+inline std::function<std::unique_ptr<EditorNode>()> MakeMathBigOp(BigOpNode::Kind kind) {
+    return [kind]() -> std::unique_ptr<EditorNode> {
+        return std::make_unique<BigOpNode>(kind, std::make_unique<LineNode>(),
+                                           std::make_unique<LineNode>());
+    };
+}
+
+// ⟨ ⟩ with two empty rows: a struct's fields, one per row.
+inline std::unique_ptr<EditorNode> MakeMathStruct() {
+    std::vector<MatrixNode::Row> rows;
+    for (int row = 0; row < 2; ++row) {
+        MatrixNode::Row cells;
+        cells.push_back(std::make_unique<LineNode>());
+        rows.push_back(std::move(cells));
+    }
+    return std::make_unique<MatrixNode>("angle", std::move(rows));
 }
 
 // A graph with axis labels "x" and "y" and one empty function.
@@ -112,11 +131,23 @@ inline const std::vector<MathMenuItem>& MathMenuItems() {
             {"\\frac", MakeMathFrac},
             {"\\sqrt", MakeMathSqrt},
             {"\\sqrt[n]", MakeMathRoot},
-            {"\\sum", MakeMathSum},
             {"\\matrix", MakeMathMatrix("matrix")},
             {"\\pmatrix", MakeMathMatrix("pmatrix")},
             {"\\bmatrix", MakeMathMatrix("bmatrix")},
             {"\\vmatrix", MakeMathMatrix("vmatrix")},
+            {"\\cases", MakeMathMatrix("cases")},
+            {"\\struct", MakeMathStruct},
+            {"\\sum", MakeMathBigOp(BigOpNode::Kind::SUM)},
+            {"\\prod", MakeMathBigOp(BigOpNode::Kind::PRODUCT)},
+            {"\\bigcup", MakeMathBigOp(BigOpNode::Kind::UNION)},
+            {"\\bigcap", MakeMathBigOp(BigOpNode::Kind::INTERSECTION)},
+            {"\\abs", MakeMathDelim(DelimNode::Kind::ABS)},
+            {"\\floor", MakeMathDelim(DelimNode::Kind::FLOOR)},
+            {"\\ceil", MakeMathDelim(DelimNode::Kind::CEIL)},
+            {"\\norm", MakeMathDelim(DelimNode::Kind::NORM)},
+            {"\\sub", [] () -> std::unique_ptr<EditorNode> {
+                 return std::make_unique<SubNode>(std::make_unique<LineNode>());
+             }},
             {"\\graph", MakeMathGraph, MakeMathGraphPreview},
             {"\\table", MakeMathTable, MakeMathTablePreview},
         };
@@ -131,9 +162,36 @@ inline const std::vector<MathMenuItem>& MathMenuItems() {
             list.push_back({greekLabels[static_cast<std::size_t>(i)],
                             MakeMathGreek(static_cast<GreekNode::GreekSymbolType>(i))});
         }
+        // Symbols (\in, \mathbb{R}, \leftarrow, ...), named by their LaTeX commands.
+        static std::vector<std::string> symbolLabels;
+        const auto symbols = SymbolNode::Symbols();
+        for (const auto& symbol : symbols) {
+            symbolLabels.push_back("\\" + std::string(symbol.name));
+        }
+        for (std::size_t i = 0; i < symbols.size(); ++i) {
+            list.push_back({symbolLabels[i], [i]() -> std::unique_ptr<EditorNode> {
+                                return std::make_unique<SymbolNode>(i);
+                            }});
+        }
+        // \backslash: another name for ∖, which solves A⋅x = b (A ∖ b).
+        // Typing \ twice inserts it too (see HandleMathMenuKeys).
+        list.push_back({"\\backslash", [] () -> std::unique_ptr<EditorNode> {
+                            return std::make_unique<SymbolNode>(*SymbolNode::IndexOf("setminus"));
+                        }});
         return list;
     }();
     return items;
+}
+
+// Index in MathMenuItems() of the item labelled `label`, or SIZE_MAX.
+inline std::size_t MathMenuItemIndex(std::string_view label) {
+    const auto& items = MathMenuItems();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (items[i].label == label) {
+            return i;
+        }
+    }
+    return SIZE_MAX;
 }
 
 // The preview node for MathMenuItems()[index], built once and kept for the
