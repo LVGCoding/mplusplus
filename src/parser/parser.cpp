@@ -1,5 +1,7 @@
 #include "parser.h"
 
+#include "math/BigOpNode.h"
+#include "math/DelimNode.h"
 #include "math/ExpoNode.h"
 #include "math/FracNode.h"
 #include "math/GraphNode.h"
@@ -8,18 +10,21 @@
 #include "math/MatrixNode.h"
 #include "math/Options.h"
 #include "math/SqrtNode.h"
-#include "math/SumNode.h"
+#include "math/SubNode.h"
+#include "math/SymbolNode.h"
 #include "math/TableNode.h"
 #include "math/TextNode.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <optional>
 #include <utility>
 
 namespace {
 bool IsDelimiter(char character) {
     return character == '{' || character == '}' || character == '[' || character == ']' ||
-           character == '&';
+           character == '&' || character == '_' || character == '^';
 }
 
 bool IsSpace(char character) {
@@ -110,19 +115,55 @@ private:
             const std::string& token = Peek();
             std::unique_ptr<EditorNode> node;
 
-            if (token == "{") {
+            if (token == "_") {
+                // _{index}: a subscript. A lone _ stays text.
+                ++position_;
+                if (auto index = ParseBracedGroup()) {
+                    push(std::make_unique<SubNode>(std::make_unique<LineNode>(std::move(*index))));
+                    continue;
+                }
+                --position_;
+            } else if (token == "^") {
+                // ^{exponent}. A lone ^ stays text.
+                ++position_;
+                if (auto exponent = ParseBracedGroup()) {
+                    push(std::make_unique<ExpoNode>(
+                        std::make_unique<LineNode>(std::move(*exponent))));
+                    continue;
+                }
+                --position_;
+            } else if (token == "{") {
                 if (auto group = ParseBracedGroup()) {
                     push(std::make_unique<LineNode>(std::move(*group), true));
                     continue;
                 }
             } else if (token == "\\exp") {
-                node = ParseExpo();
+                // The old form \exp{base}{exponent}: the base, then ^{exponent}.
+                if (auto parts = ParseOldExpo()) {
+                    if (!parts->base.empty()) {
+                        const bool wrap = !SingleTerm(parts->base);
+                        if (wrap) {
+                            pendingText += '(';
+                        }
+                        for (auto& part : parts->base) {
+                            if (auto* text = dynamic_cast<TextNode*>(part.get())) {
+                                pendingText += text->GetText();
+                            } else {
+                                push(std::move(part));
+                            }
+                        }
+                        if (wrap) {
+                            pendingText += ')';
+                        }
+                    }
+                    push(std::make_unique<ExpoNode>(
+                        std::make_unique<LineNode>(std::move(parts->exponent))));
+                    continue;
+                }
             } else if (token == "\\frac") {
                 node = ParseFrac();
             } else if (token == "\\sqrt") {
                 node = ParseSqrt();
-            } else if (token == "\\sum") {
-                node = ParseSum();
             } else if (token == "\\begin") {
                 node = ParseGraph();
                 if (!node) {
@@ -131,15 +172,40 @@ private:
                 if (!node) {
                     node = ParseMatrix();
                 }
+            } else if (token.size() > 1 && token[0] == '\\' &&
+                       DelimNode::KindFromCommand(std::string_view(token).substr(1))) {
+                node = ParseDelimited();
+            } else if (token.size() > 1 && token[0] == '\\' &&
+                       BigOpNode::KindFromCommand(std::string_view(token).substr(1))) {
+                node = ParseBigOp();
+            } else if (token == "\\mathbb") {
+                node = ParseBlackboard();
             } else if (token.size() > 1 && token[0] == '\\') {
-                if (auto symbol = GreekNode::SymbolFromName(std::string_view(token).substr(1))) {
+                const std::string_view name = std::string_view(token).substr(1);
+                if (auto symbol = GreekNode::SymbolFromName(name)) {
                     node = std::make_unique<GreekNode>(*symbol);
                     ++position_;
+                } else if (auto index = SymbolNode::IndexOf(name)) {
+                    node = std::make_unique<SymbolNode>(*index);
+                    ++position_;
+                }
+                // A space between a command word and a letter (\alpha b) only
+                // separates them, so it isn't text. LineNode::ToText writes it
+                // back in exactly these cases: before a letter or another space.
+                if (node && IsLetter(token.back()) && SeparatingSpaceFollows()) {
+                    push(std::move(node));
+                    pendingText += Peek().substr(1);
+                    ++position_;
+                    continue;
                 }
             }
 
             if (node) {
                 push(std::move(node));
+            } else if (token == "\\{" || token == "\\}" || token == "\\_" || token == "\\^") {
+                // A brace, underscore or caret typed as text (see TextNode::ToText).
+                pendingText += token[1];
+                ++position_;
             } else {
                 // Plain text, an unknown command, or a construct that failed to parse.
                 pendingText += token;
@@ -179,6 +245,32 @@ private:
         return std::make_unique<LineNode>(std::move(*contents));
     }
 
+    // True if the next token is whitespace starting with a space that is
+    // followed by a letter or another space.
+    bool SeparatingSpaceFollows() const {
+        if (AtEnd() || Peek()[0] != ' ') {
+            return false;
+        }
+        const std::string& space = Peek();
+        if (space.size() > 1) {
+            return space[1] == ' ';
+        }
+        return position_ + 1 < tokens_.size() && IsLetter(tokens_[position_ + 1][0]);
+    }
+
+    // \mathbb{R} and the other built-in sets in SymbolNode's table.
+    std::unique_ptr<EditorNode> ParseBlackboard() {
+        if (position_ + 3 < tokens_.size() && tokens_[position_ + 1] == "{" &&
+            tokens_[position_ + 3] == "}") {
+            const std::string name = "mathbb{" + tokens_[position_ + 2] + "}";
+            if (auto index = SymbolNode::IndexOf(name)) {
+                position_ += 4;
+                return std::make_unique<SymbolNode>(*index);
+            }
+        }
+        return nullptr;
+    }
+
     std::unique_ptr<EditorNode> ParseFrac() {
         const std::size_t start = position_;
         ++position_;  // \frac
@@ -191,53 +283,80 @@ private:
         return std::make_unique<FracNode>(std::move(numerator), std::move(denominator));
     }
 
-    std::unique_ptr<EditorNode> ParseExpo() {
+    // \sum_{lower}^{upper} and the other big operators.
+    std::unique_ptr<EditorNode> ParseBigOp() {
         const std::size_t start = position_;
-        ++position_;  // \exp
-        auto base = ParseArgument();
-        auto exponent = base ? ParseArgument() : nullptr;
-        if (!base || !exponent) {
-            position_ = start;
-            return nullptr;
-        }
-        return std::make_unique<ExpoNode>(std::move(base), std::move(exponent));
-    }
-
-    std::unique_ptr<EditorNode> ParseSum() {
-        const std::size_t start = position_;
-        ++position_;  // \sum
-
-        SkipWhitespace();
-        std::unique_ptr<EditorNode> index;
+        const auto kind = BigOpNode::KindFromCommand(std::string_view(Peek()).substr(1));
+        ++position_;
+        std::unique_ptr<NodeList> lower;
+        std::unique_ptr<NodeList> upper;
         if (PeekIs("_")) {
             ++position_;
-            index = ParseArgument();
+            lower = ParseBracedGroup();
         }
-
-        SkipWhitespace();
-        std::unique_ptr<EditorNode> upperLimit;
-        if (PeekIs("^")) {
+        if (lower && PeekIs("^")) {
             ++position_;
-            upperLimit = ParseArgument();
+            upper = ParseBracedGroup();
         }
-
-        auto summand = ParseArgument();
-
-        // Also accept \sum{index}{upper}{summand} for the object created by
-        // the math menu, then normalize it to the canonical LaTeX form.
-        if (!index && !upperLimit && summand) {
-            index = ParseArgument();
-            if (index) {
-                upperLimit = ParseArgument();
-            }
-        }
-
-        if (!index || !upperLimit || !summand) {
+        if (!lower || !upper) {
             position_ = start;
             return nullptr;
         }
-        return std::make_unique<SumNode>(
-            std::move(summand), std::move(index), std::move(upperLimit));
+        return std::make_unique<BigOpNode>(*kind, std::make_unique<LineNode>(std::move(*lower)),
+                                           std::make_unique<LineNode>(std::move(*upper)));
+    }
+
+    // \abs{x}, \floor{x}, \ceil{x}
+    std::unique_ptr<EditorNode> ParseDelimited() {
+        const std::size_t start = position_;
+        const auto kind = DelimNode::KindFromCommand(std::string_view(Peek()).substr(1));
+        ++position_;
+        auto argument = ParseArgument();
+        if (!argument) {
+            position_ = start;
+            return nullptr;
+        }
+        return std::make_unique<DelimNode>(*kind, std::move(argument));
+    }
+
+    struct OldExpo {
+        NodeList base;
+        NodeList exponent;
+    };
+
+    // \exp{base}{exponent}, how exponents were saved before ^{…}.
+    std::optional<OldExpo> ParseOldExpo() {
+        const std::size_t start = position_;
+        ++position_;  // \exp
+        SkipWhitespace();
+        auto base = ParseBracedGroup();
+        std::unique_ptr<NodeList> exponent;
+        if (base) {
+            SkipWhitespace();
+            exponent = ParseBracedGroup();
+        }
+        if (!base || !exponent) {
+            position_ = start;
+            return std::nullopt;
+        }
+        return OldExpo{std::move(*base), std::move(*exponent)};
+    }
+
+    // Whether an old \exp base can go before ^ as it is: a name or number, or
+    // one structure. Anything else (a+b) gets parentheses.
+    static bool SingleTerm(const NodeList& nodes) {
+        if (nodes.size() != 1) {
+            return false;
+        }
+        const auto* text = dynamic_cast<const TextNode*>(nodes[0].get());
+        if (!text) {
+            return true;
+        }
+        const std::string& value = text->GetText();
+        return !value.empty() && std::all_of(value.begin(), value.end(), [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '.' ||
+                   static_cast<unsigned char>(c) >= 0x80;
+        });
     }
 
     std::unique_ptr<EditorNode> ParseSqrt() {

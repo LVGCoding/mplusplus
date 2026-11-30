@@ -7,11 +7,15 @@
 #include "layout_common.h"
 #include "layout_state.h"
 #include "layout_tabs.h"
+#include "editor/FileMpp.h"
+#include "editor/GraphTab.h"
+#include "run/Results.h"
+#include "lang/Compile.h"
 #include "run/Run.h"
 
 namespace layout_internal {
 inline void ProcessHistoryRequests(Editor& editor) {
-    FileBase* file = editor.ActiveFile();
+    Tab* file = editor.ActiveTab();
     if (undoRequested) {
         undoRequested = false;
         if (file && file->CanUndo()) {
@@ -28,7 +32,7 @@ inline void ProcessHistoryRequests(Editor& editor) {
 
 // Edit -> Cut / Copy / Paste.
 inline void ProcessClipboardRequests(Editor& editor) {
-    FileBase* file = editor.ActiveFile();
+    Tab* file = editor.ActiveTab();
     if (cutRequested) {
         cutRequested = false;
         if (file) {
@@ -49,16 +53,233 @@ inline void ProcessClipboardRequests(Editor& editor) {
     }
 }
 
-// Run -> Run: run the active file and show its output in the terminal.
-// What running does is implemented in RunFile (src/run/Run.cpp), not here.
-inline void ProcessRunRequest(Editor& editor) {
-    if (!runRequested) {
+// The terminal line for a problem in the document; clicking it goes there.
+inline run::OutputLine ProblemLine(const lang::Diagnostic& problem) {
+    return {run::OutputLine::Kind::Error, DescribeAt(problem.ref, problem.message), problem.ref};
+}
+
+// The document the terminal's errors are about, if it is still open and
+// unchanged since it was run (so the positions in the errors still fit).
+inline FileMpp* TerminalDocument(Editor& editor, bool requireSameVersion) {
+    if (FileIndex(editor.Files(), terminalFile) == SIZE_MAX) {
+        return nullptr;
+    }
+    auto* document = dynamic_cast<FileMpp*>(const_cast<Tab*>(terminalFile));
+    if (document && requireSameVersion && document->ContentVersion() != terminalFileVersion) {
+        return nullptr;
+    }
+    return document;
+}
+
+// A runtime error from the program ("error:7: division by zero") as
+// "Row 3: division by zero", pointing at where it happened. The place is
+// underlined in the document too, if it hasn't changed since.
+inline void AddRuntimeErrorSource(Editor& editor, run::OutputLine& line) {
+    const auto error = ParseRuntimeError(line.text);
+    if (!error) {
         return;
     }
-    runRequested = false;
-    if (const FileBase* file = editor.ActiveFile()) {
-        terminalOutput = RunFile(*file).output;
+    if (error->location < 0 || static_cast<std::size_t>(error->location) >= runLocations.size()) {
+        line.text = error->message;
+        return;
     }
+    const lang::SourceRef& ref = runLocations[static_cast<std::size_t>(error->location)];
+    line.text = DescribeAt(ref, error->message);
+    line.source = ref;
+    if (FileMpp* document = TerminalDocument(editor, true)) {
+        document->diagnostics.push_back({error->message, ref});
+    }
+}
+
+// Clicking an error in the terminal: show the document and put the cursor
+// at the start of the problem.
+inline void ProcessTerminalJump(Editor& editor) {
+    const std::size_t index = terminalJumpRequested;
+    terminalJumpRequested = SIZE_MAX;
+    if (index >= terminalOutput.size() || terminalOutput[index].source.Empty()) {
+        return;
+    }
+    FileMpp* document = TerminalDocument(editor, false);
+    if (!document) {
+        return;
+    }
+    SwitchTab(editor, FileIndex(editor.Files(), document));
+    const CursorPath& target = terminalOutput[index].source.start;
+    if (document->CursorText(target)) {
+        document->MoveCursorTo(target);
+        historyActivity = true;  // scrolls the cursor into view
+    }
+}
+
+// Once a document has been run, check it again a moment after each edit,
+// so its underlines stay up to date while it is fixed.
+inline void CheckWhileEditing(Editor& editor) {
+    auto* document = dynamic_cast<FileMpp*>(editor.ActiveTab());
+    if (!document || !document->checkWhileEditing) {
+        return;
+    }
+    const std::uint64_t version = document->ContentVersion();
+    if (checkedVersions[document] == version) {
+        return;
+    }
+    if (uncheckedFile != document || uncheckedVersion != version) {
+        uncheckedFile = document;
+        uncheckedVersion = version;
+        uncheckedSince = GetTime();
+        return;
+    }
+    constexpr double CHECK_DELAY = 0.4;  // seconds after the last edit
+    if (GetTime() - uncheckedSince >= CHECK_DELAY) {
+        document->diagnostics =
+            lang::Compile(document->content, lang::CompileMode::CheckOnly).diagnostics;
+        checkedVersions[document] = version;
+    }
+}
+
+// Run -> Run: translate the active file (src/run/Run.cpp) and start compiling
+// and running it in the background. Run -> Stop kills it. Every frame, the
+// output that arrived is added to the terminal.
+// After a run: each plot it made opens a Graph tab, or refreshes the one the
+// same document's plot already has. The first new tab is shown.
+inline void ShowRunResults(Editor& editor) {
+    const auto plots = run::LatestPlots(runJob.TakeResults());
+    if (plots.empty()) {
+        return;
+    }
+    const Tab* source = FileIndex(editor.Files(), terminalFile) != SIZE_MAX ? terminalFile
+                                                                          : nullptr;
+    const Tab* first = nullptr;
+    for (const run::PlotData& plot : plots) {
+        GraphTab* existing = nullptr;
+        for (const auto& tab : editor.Files()) {
+            auto* graph = dynamic_cast<GraphTab*>(tab.get());
+            if (graph && graph->Source() == source && graph->PlotId() == plot.id) {
+                existing = graph;
+            }
+        }
+        if (existing) {
+            existing->SetPlot(plot);
+            continue;
+        }
+        const Tab* active = editor.ActiveTab();
+        const Tab* opened = editor.OpenTab(std::make_unique<GraphTab>(plot, source));
+        editor.ActivateTab(active);
+        if (!first) {
+            first = opened;
+        }
+    }
+    if (first) {
+        SwitchTab(editor, FileIndex(editor.Files(), first));
+    }
+}
+
+// Once an M++ document is open (new, opened, or the help document), prepare
+// the math libraries in the background so its first Run doesn't wait for them.
+inline void ProcessWarmup(const Editor& editor) {
+    for (const auto& tab : editor.Files()) {
+        if (dynamic_cast<const FileMpp*>(tab.get())) {
+            mathWarmup.Start();
+            return;
+        }
+    }
+}
+
+// A moment after the active document was last edited (or opened), compile it
+// in the background if it has no problems, so Run can start it straight away.
+inline void PrebuildWhileEditing(Editor& editor) {
+    const auto* document = dynamic_cast<const FileMpp*>(editor.ActiveTab());
+    if (!document) {
+        return;
+    }
+    const std::uint64_t version = document->ContentVersion();
+    if (builtFile == document && builtVersion == version) {
+        return;
+    }
+    if (unbuiltFile != document || unbuiltVersion != version) {
+        unbuiltFile = document;
+        unbuiltVersion = version;
+        unbuiltSince = GetTime();
+        return;
+    }
+    constexpr double BUILD_DELAY = 1.0;  // seconds after the last edit
+    if (GetTime() - unbuiltSince < BUILD_DELAY) {
+        return;
+    }
+    builtFile = document;
+    builtVersion = version;
+    Translation translation = TranslateFile(*document);
+    if (translation.succeeded) {
+        programBuild.Start(std::move(translation.cpp));
+    }
+}
+
+inline void ProcessRunRequest(Editor& editor) {
+    if (stopRequested) {
+        stopRequested = false;
+        runJob.Stop();
+    }
+    if (runRequested) {
+        runRequested = false;
+        // From a Graph tab, Run runs the document that made it.
+        if (const auto* graph = dynamic_cast<const GraphTab*>(editor.ActiveTab());
+            graph && FileIndex(editor.Files(), graph->Source()) != SIZE_MAX) {
+            SwitchTab(editor, FileIndex(editor.Files(), graph->Source()));
+        }
+        if (const FileBase* file = editor.ActiveFile()) {
+            terminalOutput.clear();
+            terminalOutput.push_back({run::OutputLine::Kind::Info, "Running " + file->TabName()});
+            Translation translation = TranslateFile(*file);
+            terminalFile = file;
+            if (auto* document = dynamic_cast<FileMpp*>(editor.ActiveTab())) {
+                document->checkWhileEditing = true;
+                document->diagnostics = translation.diagnostics;
+                terminalFileVersion = document->ContentVersion();
+                checkedVersions[document] = terminalFileVersion;
+            }
+            if (translation.succeeded) {
+                runLocations = std::move(translation.locations);
+                // A background build of older code would only delay this run.
+                programBuild.StopUnless(translation.cpp);
+                runJob.Start(std::move(translation.cpp));
+            } else {
+                for (auto& error : translation.errors) {
+                    terminalOutput.push_back({run::OutputLine::Kind::Error, std::move(error)});
+                }
+                for (const auto& problem : translation.diagnostics) {
+                    terminalOutput.push_back(ProblemLine(problem));
+                }
+                const std::size_t count = translation.diagnostics.size();
+                if (count > 0) {
+                    terminalOutput.push_back(
+                        {run::OutputLine::Kind::Info,
+                         count == 1 ? "Fix the problem above to run the document (click it to "
+                                      "go there)."
+                                    : "Fix the " + std::to_string(count) +
+                                          " problems above to run the document (click one to "
+                                          "go there)."});
+                }
+            }
+            terminalScrollToEnd = 2;
+        }
+    }
+    auto output = runJob.TakeOutput();
+    if (!output.empty()) {
+        for (auto& line : output) {
+            if (line.kind == run::OutputLine::Kind::Error) {
+                AddRuntimeErrorSource(editor, line);
+            }
+        }
+        terminalOutput.insert(terminalOutput.end(), std::make_move_iterator(output.begin()),
+                              std::make_move_iterator(output.end()));
+        terminalScrollToEnd = 2;
+    }
+    if (!runJob.Running()) {
+        ShowRunResults(editor);
+    }
+    if (terminalJumpRequested != SIZE_MAX) {
+        ProcessTerminalJump(editor);
+    }
+    CheckWhileEditing(editor);
 }
 
 inline bool SaveActiveFile(Editor& editor,
@@ -112,7 +333,7 @@ inline void ProcessTabRequests(Editor& editor) {
 // Close the active tab, or ask first if it has unsaved changes.
 inline void ProcessCloseRequest(Editor& editor) {
     closeRequested = false;
-    if (FileBase* file = editor.ActiveFile()) {
+    if (Tab* file = editor.ActiveTab()) {
         if (file->modified) {
             unsavedChangesOpen = true;
             CloseAllMenus();

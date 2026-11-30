@@ -18,7 +18,7 @@ TEST(Parser,
 
 TEST(Parser,
      UnknownCommandIsText) {
-    EXPECT_EQ(ParseAndDescribe("a\\cdot b"), R"(text("a\cdot b"))");
+    EXPECT_EQ(ParseAndDescribe("a\\foo b"), R"(text("a\foo b"))");
 }
 
 // Greek 
@@ -39,7 +39,56 @@ TEST(Parser,
 
 TEST(Parser,
      GreekLetterBetweenText) {
-    EXPECT_EQ(ParseAndDescribe("2\\pi r"), R"(text("2"), greek(pi), text(" r"))");
+    // The space only ends the command word, as in TeX.
+    EXPECT_EQ(ParseAndDescribe("2\\pi r"), R"(text("2"), greek(pi), text("r"))");
+}
+
+TEST(Parser,
+     OnlyOneSpaceEndsACommandWord) {
+    EXPECT_EQ(ParseAndDescribe("\\alpha  b"), R"(greek(alpha), text(" b"))");
+}
+
+TEST(Parser,
+     LetterAfterGreekRoundTrips) {
+    // Saving \alpha followed by b used to give \alphab, an unknown command.
+    LineNode line;
+    line.AddChild(std::make_unique<GreekNode>(GreekNode::GREEK_ALPHA));
+    line.AddChild(std::make_unique<TextNode>("b"));
+    EXPECT_EQ(line.ToText(), "\\alpha b");
+    EXPECT_EQ(ParseAndDescribe(line.ToText()), R"(greek(alpha), text("b"))");
+}
+
+TEST(Parser,
+     SpacesAfterCommandWordsRoundTrip) {
+    for (const char* source : {"2\\pi r", "\\alpha  b", "\\in x", "x\\in\\mathbb{R}", "\\pi (x)",
+                               "\\theta & 0", "\\alpha ",
+                               "\\mathbb{R}x", "\\pi(x)", "\\alpha\\beta"}) {
+        EXPECT_EQ(RoundTrip(source), source);
+    }
+}
+
+// --- Symbols ----------------------------------------------------------------
+
+TEST(Parser,
+     Symbols) {
+    EXPECT_EQ(ParseAndDescribe("x \\in \\mathbb{R}"),
+              R"(text("x "), symbol(in), text(" "), symbol(mathbb{R}))");
+    EXPECT_EQ(ParseAndDescribe("x \\in y"), R"(text("x "), symbol(in), text("y"))");
+    EXPECT_EQ(ParseAndDescribe("x\\leftarrow 1"), R"(text("x"), symbol(leftarrow), text(" 1"))");
+}
+
+TEST(Parser,
+     EverySymbolParses) {
+    for (const auto& symbol : SymbolNode::Symbols()) {
+        const std::string name(symbol.name);
+        EXPECT_EQ(ParseAndDescribe("\\" + name), "symbol(" + name + ")");
+        EXPECT_EQ(RoundTrip("\\" + name), "\\" + name);
+    }
+}
+
+TEST(Parser,
+     UnknownBlackboardLetterIsText) {
+    EXPECT_EQ(ParseAndDescribe("\\mathbb{X}"), R"(text("\mathbb"), group(text("X")))");
 }
 
 TEST(Parser,
@@ -81,19 +130,40 @@ TEST(Parser,
 
 TEST(Parser,
      Exponent) {
-    EXPECT_EQ(ParseAndDescribe("\\exp{x}{2}"), R"(exp(line(text("x")), line(text("2"))))");
+    // Like LaTeX: the exponent alone; the base is what comes before it.
+    EXPECT_EQ(ParseAndDescribe("x^{2}"), R"(text("x"), sup(line(text("2"))))");
+    EXPECT_EQ(ParseAndDescribe("^{2}"), R"(sup(line(text("2"))))");
 }
 
 TEST(Parser,
-     ExponentAllowsSpaceBeforeArgument) {
-    EXPECT_EQ(ParseAndDescribe("\\exp {x} {2}"),
-              R"(exp(line(text("x")), line(text("2"))))");
+     ExponentWithoutBracesIsText) {
+    EXPECT_EQ(ParseAndDescribe("2^10"), R"(text("2^10"))");
+    EXPECT_EQ(ParseAndDescribe("a\\^{b}"), R"(text("a^"), group(text("b")))");
+}
+
+TEST(Parser,
+     OldExponentFormPutsTheBaseBefore) {
+    EXPECT_EQ(ParseAndDescribe("\\exp{}{2}"), R"(sup(line(text("2"))))");
+    EXPECT_EQ(ParseAndDescribe("y=\\exp{x}{2}"), R"(text("y=x"), sup(line(text("2"))))");
+    EXPECT_EQ(ParseAndDescribe("\\exp {x} {2}"), R"(text("x"), sup(line(text("2"))))");
+    // A base of more than one term keeps its meaning with parentheses.
+    EXPECT_EQ(ParseAndDescribe("\\exp{a+b}{2}"), R"x(text("(a+b)"), sup(line(text("2"))))x");
+    EXPECT_EQ(ParseAndDescribe("\\exp{\\frac{1}{2}}{n}"),
+              R"(frac(line(text("1")), line(text("2"))), sup(line(text("n"))))");
+}
+
+TEST(Parser,
+     ExponentRoundTrips) {
+    for (const std::string text : {"x^{2}", "e^{-x}+1", "2^3", "a_{i}^{2}", "a\\^{b}"}) {
+        EXPECT_EQ(RoundTrip(text), text);
+    }
 }
 
 TEST(Parser,
      ExponentMissingArgumentIsText) {
     EXPECT_EQ(ParseAndDescribe("\\exp"), R"(text("\exp"))");
     EXPECT_EQ(ParseAndDescribe("\\exp x"), R"(text("\exp x"))");
+    EXPECT_EQ(ParseAndDescribe("x^"), R"(text("x^"))");
 }
 
 // Sums 
@@ -142,7 +212,7 @@ TEST(Parser,
 
 TEST(Parser,
      BareGroup) {
-    EXPECT_EQ(ParseAndDescribe("x^{2}"), R"(text("x^"), group(text("2")))");
+    EXPECT_EQ(ParseAndDescribe("x+{2}"), R"(text("x+"), group(text("2")))");
 }
 
 TEST(Parser,
@@ -230,6 +300,15 @@ TEST_P(ParserRoundTrip,
     EXPECT_EQ(RoundTrip(GetParam()), GetParam());
 }
 
+// A brace that doesn't pair up is kept as text, and text braces are saved
+// escaped, so the saved form reads back as the same text.
+TEST(Parser,
+     UnpairedBracesBecomeEscapedText) {
+    EXPECT_EQ(RoundTrip("{unclosed"), "\\{unclosed");
+    EXPECT_EQ(RoundTrip("stray }"), "stray \\}");
+    EXPECT_EQ(RoundTrip("\\{unclosed"), "\\{unclosed");
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Sources,
     ParserRoundTrip,
@@ -240,7 +319,9 @@ INSTANTIATE_TEST_SUITE_P(
                       "e^{i\\pi} + 1 = 0",
                       "\\begin{pmatrix} 1 & \\frac{1}{2} \\\\ \\theta & 0 \\end{pmatrix}",
                       "\\frac{a}",
-                      "{unclosed",
-                      "stray } and ] and &",
+                      "stray ] and &",
+                      "\\{typed braces\\}",
+                      "x_{i} + \\norm{v} and \"a\\_b\"",
+                      "\\sum_{k=1}^{n} k + \\bigcup_{i \\in S}^{} A_{i}",
                       "\\begin{matrix}a\\end{pmatrix}",
                       "trailing backslash \\"));

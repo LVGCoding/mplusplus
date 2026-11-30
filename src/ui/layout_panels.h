@@ -6,18 +6,20 @@
 #include "layout_linenum.h"
 #include "layout_state.h"
 #include "layout_style.h"
+#include "rich_text.h"
 
 #include <algorithm>
 
 namespace layout_internal {
 // Green title bar from the mockup
-inline void LayoutTitleBar(const FileBase* activeFile) {
+inline void LayoutTitleBar(const Tab* activeFile) {
     // Clay borrows the title until rendering finishes.
     static std::string title;
     title = "M++ Editor";
     if (activeFile) {
         title += " - [";
-        title += activeFile->path.empty() ? activeFile->TabName() : activeFile->path.string();
+        const auto* file = dynamic_cast<const FileBase*>(activeFile);
+        title += !file || file->path.empty() ? activeFile->TabName() : file->path.string();
         title += "]";
     }
     CLAY(CLAY_ID("TitleBar"),
@@ -42,7 +44,7 @@ inline void LayoutTitleBar(const FileBase* activeFile) {
     }
 }
 
-inline void LayoutWorkspace(const FileBase* activeFile) {
+inline void LayoutWorkspace(const Tab* activeFile) {
     const bool variableLineHeight = activeFile && activeFile->LineElementId(0) != 0;
     CLAY(CLAY_ID("Workspace"),
          {.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}},
@@ -98,6 +100,16 @@ inline void UpdateTerminalHeight() {
 // No input is wired up yet. Call UpdateTerminalHeight() first, before the Root
 // element is opened.
 inline void LayoutTerminal() {
+    // Follow new output: scroll so the last line (from last frame's layout) shows.
+    if (terminalScrollToEnd > 0) {
+        --terminalScrollToEnd;
+        const Clay_ScrollContainerData scroll =
+            Clay_GetScrollContainerData(CLAY_ID("TerminalOutput"));
+        if (scroll.found) {
+            scroll.scrollPosition->y = std::min(
+                0.0f, scroll.scrollContainerDimensions.height - scroll.contentDimensions.height);
+        }
+    }
     CLAY(CLAY_ID("Terminal"),
          {.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(terminalHeight)},
                      .layoutDirection = CLAY_TOP_TO_BOTTOM},
@@ -138,15 +150,30 @@ inline void LayoutTerminal() {
                              .padding = {6, 6, 6, 6},
                              .layoutDirection = CLAY_TOP_TO_BOTTOM},
                   .clip = {.vertical = true, .childOffset = Clay_GetScrollOffset()}}) {
-                for (const std::string& line : terminalOutput) {
-                    const Clay_String text = {.isStaticallyAllocated = false,
-                                              .length = static_cast<int32_t>(line.size()),
-                                              .chars = line.data()};
-                    CLAY_TEXT(text,
-                              {.textColor = MENU_TEXT,
-                               .fontId = FONT_BODY,
-                               .fontSize = EDITOR_FONT_SIZE,
-                               .lineHeight = EDITOR_LINE_HEIGHT});
+                for (std::size_t i = 0; i < terminalOutput.size(); ++i) {
+                    const run::OutputLine& line = terminalOutput[i];
+                    // Errors about a place in the document are links to it.
+                    const bool link = !line.source.Empty();
+                    const Clay_ElementId lineId = CLAY_IDI("TerminalLine", static_cast<uint32_t>(i));
+                    const bool hovered = link && !IsAnyMenuOpen() && Clay_PointerOver(lineId);
+                    if (hovered && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+                        terminalJumpRequested = i;
+                    }
+                    const Clay_Color color =
+                        line.kind == run::OutputLine::Kind::Error  ? FORM_ERROR_COLOR
+                        : line.kind == run::OutputLine::Kind::Info ? FORM_MUTED_COLOR
+                                                                   : MENU_TEXT;
+                    CLAY(lineId,
+                         {.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
+                                     .layoutDirection = CLAY_LEFT_TO_RIGHT},
+                          .backgroundColor = hovered ? TERMINAL_LINK_HOVER_COLOR
+                                                     : Clay_Color{0, 0, 0, 0}}) {
+                        rich_text::Layout(line.text,
+                                          {.textColor = color,
+                                           .fontId = FONT_BODY,
+                                           .fontSize = EDITOR_FONT_SIZE,
+                                           .lineHeight = EDITOR_LINE_HEIGHT});
+                    }
                 }
                 CLAY_TEXT(CLAY_STRING(">"),
                           {.textColor = MENU_TEXT,

@@ -66,11 +66,23 @@ TEST(EditText,
 }
 
 TEST(EditText,
-     BracesAreNotTyped) {
+     UnderscoreInsertsASubscriptExceptInAString) {
+    auto file = MakeDocument("x", {0, 0, 1});
+    ASSERT_TRUE(file.TypeCharacter(U'_'));
+    ASSERT_TRUE(file.TypeCharacter(U'i'));
+    EXPECT_EQ(file.ContentText(), "x_{i}");
+
+    file = MakeDocument("\"a", {0, 0, 2});
+    ASSERT_TRUE(file.TypeCharacter(U'_'));
+    EXPECT_EQ(file.ContentText(), "\"a\\_");
+}
+
+TEST(EditText,
+     BracesAreTypedAsEscapedText) {
     auto file = MakeDocument("a", {0, 0, 1});
-    EXPECT_FALSE(file.TypeCharacter(U'{'));
-    EXPECT_FALSE(file.TypeCharacter(U'}'));
-    EXPECT_EQ(file.ContentText(), "a");
+    EXPECT_TRUE(file.TypeCharacter(U'{'));
+    EXPECT_TRUE(file.TypeCharacter(U'}'));
+    EXPECT_EQ(file.ContentText(), "a\\{\\}");
 }
 
 TEST(EditText,
@@ -86,13 +98,88 @@ TEST(EditText,
 
 TEST(EditRows,
      EnterSplitsARowAndBackspaceJoinsItBack) {
-    auto file = MakeDocument("ab\\alpha cd", {0, 2, 1});
+    auto file = MakeDocument("ab\\alpha+cd", {0, 2, 1});
     ASSERT_TRUE(PressKey(file, KEY_ENTER));
-    EXPECT_EQ(file.ContentText(), "ab\\alpha \ncd");
+    EXPECT_EQ(file.ContentText(), "ab\\alpha+\ncd");
     EXPECT_EQ(file.cursorPos, (CursorPath{1, 0, 0}));
     ASSERT_TRUE(PressKey(file, KEY_BACKSPACE));
-    EXPECT_EQ(file.ContentText(), "ab\\alpha cd");
+    EXPECT_EQ(file.ContentText(), "ab\\alpha+cd");
     EXPECT_EQ(file.cursorPos, (CursorPath{0, 2, 1}));
+}
+
+TEST(EditRows,
+     EnterKeepsTheIndentationAndIndentsAfterABrace) {
+    auto file = MakeDocument("    a", {0, 0, 5});
+    ASSERT_TRUE(PressKey(file, KEY_ENTER));
+    EXPECT_EQ(file.ContentText(), "    a\n    ");
+    EXPECT_EQ(file.cursorPos, (CursorPath{1, 0, 4}));
+
+    file = MakeDocument("if x \\{", {0, 0, 6});
+    ASSERT_TRUE(PressKey(file, KEY_ENTER));
+    EXPECT_EQ(file.ContentText(), "if x \\{\n    ");
+    EXPECT_EQ(file.cursorPos, (CursorPath{1, 0, 4}));
+    // Typing } at the start of the indented row closes the block.
+    ASSERT_TRUE(file.TypeCharacter(U'}'));
+    EXPECT_EQ(file.ContentText(), "if x \\{\n\\}");
+}
+
+TEST(EditRows,
+     TabInsertsSpacesToTheNextStop) {
+    auto file = MakeDocument("ab", {0, 0, 0});
+    ASSERT_TRUE(file.PressKey(KEY_TAB, false, nullptr));
+    EXPECT_EQ(file.ContentText(), "    ab");
+    EXPECT_EQ(file.cursorPos, (CursorPath{0, 0, 4}));
+    // From column 6, the next stop is 8.
+    file = MakeDocument("x := 1", {0, 0, 6});
+    ASSERT_TRUE(file.PressKey(KEY_TAB, false, nullptr));
+    EXPECT_EQ(file.ContentText(), "x := 1  ");
+}
+
+TEST(EditRows,
+     ShiftTabOutdentsTheRowAndKeepsTheCursorOnItsText) {
+    auto file = MakeDocument("      ab", {0, 0, 7});
+    ASSERT_TRUE(file.PressKey(KEY_TAB, true, nullptr));
+    EXPECT_EQ(file.ContentText(), "  ab");
+    EXPECT_EQ(file.cursorPos, (CursorPath{0, 0, 3}));  // still between a and b
+    ASSERT_TRUE(file.PressKey(KEY_TAB, true, nullptr));
+    EXPECT_EQ(file.ContentText(), "ab");
+    // Nothing left to remove.
+    EXPECT_FALSE(file.PressKey(KEY_TAB, true, nullptr));
+}
+
+TEST(EditRows,
+     TabAndShiftTabMoveEverySelectedRow) {
+    auto file = MakeDocument("a\nb\nc", {2, 0, 0});
+    file.selectionStart = {0, 0, 1};
+    // The selection ends at the start of row 3, so only rows 1 and 2 move.
+    ASSERT_TRUE(file.PressKey(KEY_TAB, false, nullptr));
+    EXPECT_EQ(file.ContentText(), "    a\n    b\nc");
+    EXPECT_EQ(file.selectionStart, (CursorPath{0, 0, 5}));
+    ASSERT_TRUE(file.PressKey(KEY_TAB, true, nullptr));
+    EXPECT_EQ(file.ContentText(), "a\nb\nc");
+    // Each is one undo step.
+    ASSERT_TRUE(file.Undo());
+    EXPECT_EQ(file.ContentText(), "    a\n    b\nc");
+    ASSERT_TRUE(file.Undo());
+    EXPECT_EQ(file.ContentText(), "a\nb\nc");
+}
+
+TEST(EditRows,
+     TabInsideAFractionIndentsTheRow) {
+    auto file = MakeDocument("x := \\frac{1}{2}", {0, 1, 0, 0, 0});
+    ASSERT_TRUE(file.PressKey(KEY_TAB, false, nullptr));
+    EXPECT_EQ(file.ContentText(), "    x := \\frac{1}{2}");
+}
+
+TEST(EditRows,
+     EnterBetweenBracesOpensAnIndentedRow) {
+    auto file = MakeDocument("  f() \\{\\}", {0, 0, 7});
+    ASSERT_TRUE(PressKey(file, KEY_ENTER));
+    EXPECT_EQ(file.ContentText(), "  f() \\{\n      \n  \\}");
+    EXPECT_EQ(file.cursorPos, (CursorPath{1, 0, 6}));
+    // One undo step puts it back.
+    ASSERT_TRUE(file.Undo());
+    EXPECT_EQ(file.ContentText(), "  f() \\{\\}");
 }
 
 TEST(EditRows,
@@ -114,9 +201,9 @@ TEST(EditRows,
 
 TEST(EditDelete,
      GreekLettersAreDeletedLikeCharacters) {
-    auto file = MakeDocument("a\\alpha b", {0, 2, 0});
+    auto file = MakeDocument("a\\alpha+b", {0, 2, 0});
     ASSERT_TRUE(PressKey(file, KEY_BACKSPACE));
-    EXPECT_EQ(file.ContentText(), "a b");
+    EXPECT_EQ(file.ContentText(), "a+b");
     EXPECT_EQ(file.cursorPos, (CursorPath{0, 0, 1}));
 }
 
@@ -313,7 +400,8 @@ TEST(EditInsert,
      SymbolsAreSteppedOver) {
     auto file = MakeDocument("ab", {0, 0, 1});
     ASSERT_TRUE(file.InsertNode(std::make_unique<GreekNode>(GreekNode::GREEK_PI)));
-    EXPECT_EQ(file.ContentText(), "a\\pib");
+    // Not "a\\pib": that would read back as one unknown command.
+    EXPECT_EQ(file.ContentText(), "a\\pi b");
     EXPECT_EQ(file.cursorPos, (CursorPath{0, 2, 0}));
 }
 

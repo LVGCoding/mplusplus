@@ -1,24 +1,41 @@
 #pragma once
 
+#include "lang/Source.h"
+
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct FileBase;
 
-// Running a document: Run -> Run in the menu bar calls RunFile on the active
-// file and shows the result in the terminal panel.
-//
-// This is the place to implement what running does (evaluating the math in a
-// .mpp document, plotting graphs, filling tables, ...). The UI only needs
-// RunFile and RunResult; everything else can live in src/run/.
+// Running a document: Run -> Run translates the active file to C++ with
+// TranslateFile (the language itself is in src/lang/), then a run::Job
+// (Driver.h) compiles and runs it in the background and streams its output
+// to the terminal panel.
 
-struct RunResult {
-    // False if the run failed; the output then explains why.
+struct Translation {
+    // False if the document can't be run; `errors` or `diagnostics` say why.
     bool succeeded = true;
-    // Lines to print in the terminal, in order.
-    std::vector<std::string> output;
+    // A complete C++ program using the mpp runtime (runtime/include/mpp).
+    std::string cpp;
+    // Problems that aren't about a place in the document.
+    std::vector<std::string> errors;
+    // Problems in the document, such as an undefined name.
+    std::vector<lang::Diagnostic> diagnostics;
+    // Where the program can stop with an error; see ParseRuntimeError.
+    std::vector<lang::SourceRef> locations;
 };
 
-// Run `file` (a FileMpp for .mpp documents, see editor/FileMpp.h) and return
-// what to print. Called after rendering, so it may read the document freely.
-RunResult RunFile(const FileBase& file);
+Translation TranslateFile(const FileBase& file);
+
+// A runtime error as the program prints it: "error:LOCATION: message", where
+// LOCATION indexes Translation::locations (or is -1 if unknown).
+struct RuntimeError {
+    int location = -1;
+    std::string message;
+};
+std::optional<RuntimeError> ParseRuntimeError(std::string_view line);
+
+// "Row 3: message", for the terminal.
+std::string DescribeAt(const lang::SourceRef& ref, const std::string& message);
