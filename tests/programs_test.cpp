@@ -25,7 +25,10 @@ std::string ReadFile(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     std::stringstream text;
     text << in.rdbuf();
-    return text.str();
+    // Git on Windows may check the expected output out with CRLF line endings.
+    std::string contents = text.str();
+    std::erase(contents, '\r');
+    return contents;
 }
 
 // Compile and run a document; its output with errors as "! Row N: message".

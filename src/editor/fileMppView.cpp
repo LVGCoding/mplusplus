@@ -12,12 +12,12 @@
 #include "clay.h"
 #include "FileMpp.h"
 #include "lang/Highlight.h"
+#include "math/BigOpNode.h"
 #include "math/ExpoNode.h"
 #include "math/FracNode.h"
 #include "math/LineNode.h"
 #include "math/MatrixNode.h"
 #include "math/SqrtNode.h"
-#include "math/SumNode.h"
 #include "math/TextNode.h"
 #include "raylib.h"
 #include "ui/clay_renderer_raylib.h"
@@ -140,16 +140,12 @@ CursorPath NodePositionAt(const EditorNode& node,
         if (argument) {
             consider(argument, {1}, LastLayoutBounds(argument->GetClayId()));
         }
-    } else if (const auto* sum = dynamic_cast<const SumNode*>(&node)) {
-        const auto [summand, index, upperLimit] = sum->GetChildren();
-        if (summand) {
-            consider(summand, {0}, LastLayoutBounds(summand->GetClayId()));
+    } else if (const auto* bigOp = dynamic_cast<const BigOpNode*>(&node)) {
+        if (const auto* lower = bigOp->GetLower()) {
+            consider(lower, {0}, LastLayoutBounds(lower->GetClayId()));
         }
-        if (index) {
-            consider(index, {1}, LastLayoutBounds(index->GetClayId()));
-        }
-        if (upperLimit) {
-            consider(upperLimit, {2}, LastLayoutBounds(upperLimit->GetClayId()));
+        if (const auto* upper = bigOp->GetUpper()) {
+            consider(upper, {1}, LastLayoutBounds(upper->GetClayId()));
         }
     } else if (const auto* matrix = dynamic_cast<const MatrixNode*>(&node)) {
         for (std::size_t row = 0; row < matrix->RowCount(); ++row) {

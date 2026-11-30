@@ -165,12 +165,18 @@ inline Matrix transpose(const Matrix& m) { return m.transpose(); }
 inline Matrix transpose(int, const Vector& v) { return v.transpose(); }
 inline Matrix transpose(int, const Matrix& m) { return m.transpose(); }
 
+// The functions below that use Eigen's decompositions (LU, eigen solvers) are
+// templates only so they are compiled when a program uses them: as plain
+// inline functions every program paid seconds to compile them, even with
+// the precompiled header.
+template <class = void>
 inline Matrix inverse(int at, const Matrix& m) {
     square(at, m, "the inverse");
     Eigen::FullPivLU<Matrix> lu(m);
     if (!lu.isInvertible()) fail_at(at, "this matrix has no inverse (its determinant is 0)");
     return lu.inverse();
 }
+template <class = void>
 inline Matrix pow(int at, const Matrix& m, Int n) {
     square(at, m, "a power of a matrix");
     Matrix base = n < 0 ? inverse(at, m) : m;
@@ -203,6 +209,7 @@ T solve(int at, const Matrix& a, const T& b) {
     return a.colPivHouseholderQr().solve(b);
 }
 
+template <class = void>
 inline double det(int at, const Matrix& m) {
     square(at, m, "the determinant");
     return m.determinant();
@@ -211,12 +218,14 @@ inline double trace(int at, const Matrix& m) {
     square(at, m, "the trace");
     return m.trace();
 }
+template <class = void>
 inline Int rank(int, const Matrix& m) { return Eigen::FullPivLU<Matrix>(m).rank(); }
 inline double norm(int, const Vector& v) { return v.norm(); }
 inline double norm(int, const Matrix& m) { return m.norm(); }
 inline double norm(int, double x) { return std::abs(x); }
 
 // Real eigenvalues, smallest first, and their eigenvectors as columns.
+template <class = void>
 inline Eigen::EigenSolver<Matrix> eigen(int at, const Matrix& m, bool vectors) {
     square(at, m, "eigenvalues");
     Eigen::EigenSolver<Matrix> solver(m, vectors);
@@ -229,6 +238,7 @@ inline Eigen::EigenSolver<Matrix> eigen(int at, const Matrix& m, bool vectors) {
     }
     return solver;
 }
+template <class = void>
 inline std::vector<Eigen::Index> eigen_order(const Eigen::EigenSolver<Matrix>& solver) {
     std::vector<Eigen::Index> order(static_cast<std::size_t>(solver.eigenvalues().size()));
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = static_cast<Eigen::Index>(i);
@@ -237,6 +247,7 @@ inline std::vector<Eigen::Index> eigen_order(const Eigen::EigenSolver<Matrix>& s
     });
     return order;
 }
+template <class = void>
 inline Vector eigenvalues(int at, const Matrix& m) {
     const auto solver = eigen(at, m, false);
     const auto order = eigen_order(solver);
@@ -246,6 +257,7 @@ inline Vector eigenvalues(int at, const Matrix& m) {
     }
     return values;
 }
+template <class = void>
 inline Matrix eigenvectors(int at, const Matrix& m) {
     const auto solver = eigen(at, m, true);
     const auto order = eigen_order(solver);

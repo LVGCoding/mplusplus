@@ -274,6 +274,8 @@ void ProcessLayoutActions(Editor& editor) {
     ProcessSaveRequest(editor, error);
     ProcessDocsRequest(editor, error);
     ProcessOpenRequest(editor, error);
+    ProcessWarmup(editor);
+    PrebuildWhileEditing(editor);
 }
 
 void DrawActiveFileOverlay(Editor& editor,

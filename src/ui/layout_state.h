@@ -66,6 +66,16 @@ inline bool runRequested = false;
 inline bool stopRequested = false;
 // Compiles and runs documents in the background (src/run/Driver.h).
 inline run::Job runJob;
+// Precompiles the math libraries once a document is open (ProcessWarmup).
+inline run::Warmup mathWarmup;
+// Compiles the active document in the background while it is edited
+// (PrebuildWhileEditing): the edit waited on, and the version last compiled.
+inline run::Prebuild programBuild;
+inline const Tab* unbuiltFile = nullptr;
+inline std::uint64_t unbuiltVersion = 0;
+inline double unbuiltSince = 0;
+inline const Tab* builtFile = nullptr;
+inline std::uint64_t builtVersion = 0;
 // Lines shown in the terminal panel, e.g. the output of the last run.
 inline std::vector<run::OutputLine> terminalOutput;
 // The document the terminal's errors are about (the one last run), and its

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -10,7 +11,8 @@ namespace run {
 // the compiler and compiled M++ programs. The process and anything it starts
 // (e.g. the compiler's own subprocesses) are killed when this is destroyed.
 //
-// POSIX only for now; on other platforms Start() fails with an explanation.
+// POSIX uses posix_spawn and a process group; Windows uses CreateProcess and
+// a job object.
 class Process {
 public:
     struct Line {
@@ -19,14 +21,16 @@ public:
     };
 
     struct ExitStatus {
-        // True for a normal exit; false if killed by a signal.
+        // True for a normal exit; false if killed by a signal (on Windows: if
+        // it crashed, e.g. an access violation).
         bool exited = false;
         int code = 0;
+        // The signal (POSIX) or the NTSTATUS crash code (Windows).
         int signal = 0;
         bool Succeeded() const { return exited && code == 0; }
     };
 
-    Process() = default;
+    Process();
     Process(const Process&) = delete;
     Process& operator=(const Process&) = delete;
     ~Process();
@@ -50,6 +54,10 @@ public:
     ExitStatus Wait();
 
 private:
+#ifdef _WIN32
+    struct Windows;
+    std::unique_ptr<Windows> windows_;
+#endif
     int pid_ = -1;
     int stdout_ = -1;
     int stderr_ = -1;

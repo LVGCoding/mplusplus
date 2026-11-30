@@ -11,6 +11,14 @@
 #include <unistd.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -26,6 +34,15 @@ fs::path ExecutableDir() {
     char buffer[4096];
     uint32_t size = sizeof buffer;
     return _NSGetExecutablePath(buffer, &size) == 0 ? fs::path(buffer).parent_path() : fs::path();
+#elif defined(_WIN32)
+    std::wstring buffer(32768, L'\0');
+    const DWORD length =
+        GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (length == 0 || length >= buffer.size()) {
+        return {};
+    }
+    buffer.resize(length);
+    return fs::path(buffer).parent_path();
 #else
     return {};
 #endif
@@ -37,6 +54,11 @@ bool HasRuntime(const fs::path& dir) {
 }
 
 fs::path CacheRoot() {
+#ifdef _WIN32
+    if (const char* local = std::getenv("LOCALAPPDATA"); local && *local) {
+        return fs::path(local) / "mplusplus";
+    }
+#endif
     if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg) {
         return fs::path(xdg) / "mplusplus";
     }
@@ -130,6 +152,13 @@ std::vector<std::string> Toolchain::CompileCommand(const fs::path& source, const
             command.insert(command.end(), {"-include", PchHeader().string()});
         }
     }
+#ifdef _WIN32
+    // MinGW programs otherwise need libstdc++ and friends from the
+    // compiler's folder on PATH to start.
+    if (!isClang) {
+        command.push_back("-static");
+    }
+#endif
     command.insert(command.end(), {source.string(), "-o", output.string()});
     return command;
 }
@@ -162,6 +191,18 @@ std::optional<Toolchain> FindToolchain(std::string& error) {
         candidates.push_back(cxx);
     }
     candidates.insert(candidates.end(), {"c++", "clang++", "g++"});
+#ifdef _WIN32
+    // Where MSYS2 and w64devkit usually install, for when they aren't on PATH.
+    for (const char* path : {"C:\\msys64\\ucrt64\\bin\\g++.exe",
+                             "C:\\msys64\\mingw64\\bin\\g++.exe",
+                             "C:\\w64devkit\\bin\\g++.exe",
+                             "C:\\raylib\\w64devkit\\bin\\g++.exe"}) {
+        std::error_code exists;
+        if (fs::exists(path, exists)) {
+            candidates.push_back(path);
+        }
+    }
+#endif
     for (const auto& candidate : candidates) {
         if (auto version = VersionOf(candidate)) {
             toolchain.compiler = candidate;
@@ -170,7 +211,11 @@ std::optional<Toolchain> FindToolchain(std::string& error) {
         }
     }
     if (toolchain.compiler.empty()) {
+#ifdef _WIN32
+        error = "Couldn't find a C++ compiler. Install MinGW-w64 g++ (e.g. from MSYS2), or set CXX.";
+#else
         error = "Couldn't find a C++ compiler. Install g++ or clang++, or set CXX.";
+#endif
         return std::nullopt;
     }
     toolchain.isClang = toolchain.version.find("clang") != std::string::npos;

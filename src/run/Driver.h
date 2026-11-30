@@ -72,4 +72,53 @@ private:
     void Emit(OutputLine::Kind kind, std::string text);
 };
 
+// Builds the runtime's precompiled header on a background thread ahead of the
+// first run, so pressing Run doesn't wait for it. A Job started meanwhile
+// waits for this build instead of starting its own. Quiet: a failure is
+// reported by the next run, which tries again.
+class Warmup {
+public:
+    Warmup() = default;
+    Warmup(const Warmup&) = delete;
+    Warmup& operator=(const Warmup&) = delete;
+    // Stops a build in progress.
+    ~Warmup();
+
+    // Start the build; does nothing after the first call.
+    void Start();
+
+private:
+    std::thread thread_;
+    std::atomic<bool> stopRequested_ = false;
+};
+
+// Compiles a program on a background thread before it is run, so Run can
+// start it straight away: a Job of the same C++ finds the program it built,
+// or waits for it if it is still compiling. Quiet: if compiling fails, the
+// Run compiles it again and shows why.
+class Prebuild {
+public:
+    Prebuild() = default;
+    Prebuild(const Prebuild&) = delete;
+    Prebuild& operator=(const Prebuild&) = delete;
+    // Stops a build in progress.
+    ~Prebuild();
+
+    // Compile `cppSource`, first stopping a build of anything else. Does
+    // nothing if this is what it is already building or has built.
+    void Start(std::string cppSource);
+
+    // Stop the build unless it is of `cppSource` (whose Run will use it).
+    void StopUnless(const std::string& cppSource);
+
+    // Wait for the build to finish (for tests).
+    void Wait();
+
+private:
+    std::thread thread_;
+    std::atomic<bool> stopRequested_ = false;
+    // What the thread is building; only used from the caller's thread.
+    std::string source_;
+};
+
 }  // namespace run

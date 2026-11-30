@@ -41,7 +41,13 @@ struct Error : std::runtime_error {
 template <class Body>
 int run_here(Body& body) {
     // Output goes to a pipe; flush each line so the editor shows it as it comes.
+#ifdef _WIN32
+    // Windows has no line buffering (_IOLBF means full buffering there), so
+    // write straight through; print() sends each line in one write.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#else
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
     try {
         body();
         std::cout.flush();

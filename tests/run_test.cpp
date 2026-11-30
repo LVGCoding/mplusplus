@@ -8,12 +8,45 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace {
 using Kind = run::OutputLine::Kind;
+
+// Points the cache at an empty folder while it exists, so the precompiled
+// header is really built.
+class FreshCache {
+public:
+    FreshCache() {
+        dir_ = std::filesystem::temp_directory_path() / "mplusplus-test-cache";
+        std::filesystem::remove_all(dir_);
+        if (const char* old = std::getenv(name)) {
+            old_ = old;
+        }
+        Set(dir_.string().c_str());
+    }
+    ~FreshCache() {
+        Set(old_ ? old_->c_str() : "");
+        std::error_code error;
+        std::filesystem::remove_all(dir_, error);
+    }
+
+private:
+#ifdef _WIN32
+    static constexpr const char* name = "LOCALAPPDATA";
+    static void Set(const char* value) { _putenv_s(name, value); }
+#else
+    static constexpr const char* name = "XDG_CACHE_HOME";
+    static void Set(const char* value) { setenv(name, value, 1); }
+#endif
+    std::filesystem::path dir_;
+    std::optional<std::string> old_;
+};
 
 class RunJobTest : public ::testing::Test {
 protected:
@@ -113,6 +146,73 @@ TEST_F(RunJobTest, StopKillsARunningProgram) {
         output.push_back(line);
     }
     EXPECT_TRUE(Contains(output, Kind::Info, "Stopped"));
+}
+
+TEST_F(RunJobTest, ARunStartedDuringTheWarmupWaitsForIt) {
+    FreshCache cache;
+    std::string error;
+    const auto toolchain = run::FindToolchain(error);
+    ASSERT_TRUE(toolchain) << error;
+    {
+        run::Warmup warmup;
+        warmup.Start();
+        const auto output = RunMain("mpp::print(\"hi\");");
+        EXPECT_FALSE(Contains(output, Kind::Info, "Couldn't precompile"));
+        EXPECT_EQ(Lines(output, Kind::Output), std::vector<std::string>{"hi"});
+    }
+    EXPECT_TRUE(std::filesystem::exists(toolchain->PchFile()));
+}
+
+TEST_F(RunJobTest, StoppingTheWarmupLeavesNoPartialHeader) {
+    FreshCache cache;
+    std::string error;
+    const auto toolchain = run::FindToolchain(error);
+    ASSERT_TRUE(toolchain) << error;
+    {
+        run::Warmup warmup;
+        warmup.Start();
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    EXPECT_FALSE(std::filesystem::exists(toolchain->PchFile().string() + ".partial"));
+}
+
+TEST_F(RunJobTest, ARunUsesTheProgramCompiledInAdvance) {
+    const std::string program =
+        "#include <mpp/mpp.hpp>\nint main() { return mpp::run([] { mpp::print(\"ahead\"); }); }\n";
+    run::Prebuild prebuild;
+    prebuild.Start(program);
+    prebuild.Wait();
+    run::Job job;
+    job.Start(program);
+    job.Wait();
+    const auto output = job.TakeOutput();
+    EXPECT_TRUE(Contains(output, Kind::Info, "Compiled in advance"));
+    EXPECT_EQ(Lines(output, Kind::Output), std::vector<std::string>{"ahead"});
+}
+
+TEST_F(RunJobTest, ARunStartedDuringThePrebuildWaitsForIt) {
+    const std::string program =
+        "#include <mpp/mpp.hpp>\nint main() { return mpp::run([] { mpp::print(\"waited\"); }); }\n";
+    run::Prebuild prebuild;
+    prebuild.Start(program);
+    const auto output = [&] {
+        run::Job job;
+        job.Start(program);
+        job.Wait();
+        return job.TakeOutput();
+    }();
+    EXPECT_FALSE(Contains(output, Kind::Error, "Internal error"));
+    EXPECT_EQ(Lines(output, Kind::Output), std::vector<std::string>{"waited"});
+}
+
+TEST_F(RunJobTest, ChangingTheProgramStopsTheOldPrebuild) {
+    run::Prebuild prebuild;
+    prebuild.Start(
+        "#include <mpp/mpp.hpp>\nint main() { return mpp::run([] { mpp::print(\"old\"); }); }\n");
+    // What the UI does when Run is pressed on different code.
+    prebuild.StopUnless("a different program");
+    const auto output = RunMain("mpp::print(\"new\");", {});
+    EXPECT_EQ(Lines(output, Kind::Output), std::vector<std::string>{"new"});
 }
 
 TEST(Process, CollectsStdoutAndStderrSeparately) {

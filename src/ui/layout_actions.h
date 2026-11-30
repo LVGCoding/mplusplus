@@ -173,6 +173,46 @@ inline void ShowRunResults(Editor& editor) {
     }
 }
 
+// Once an M++ document is open (new, opened, or the help document), prepare
+// the math libraries in the background so its first Run doesn't wait for them.
+inline void ProcessWarmup(const Editor& editor) {
+    for (const auto& tab : editor.Files()) {
+        if (dynamic_cast<const FileMpp*>(tab.get())) {
+            mathWarmup.Start();
+            return;
+        }
+    }
+}
+
+// A moment after the active document was last edited (or opened), compile it
+// in the background if it has no problems, so Run can start it straight away.
+inline void PrebuildWhileEditing(Editor& editor) {
+    const auto* document = dynamic_cast<const FileMpp*>(editor.ActiveTab());
+    if (!document) {
+        return;
+    }
+    const std::uint64_t version = document->ContentVersion();
+    if (builtFile == document && builtVersion == version) {
+        return;
+    }
+    if (unbuiltFile != document || unbuiltVersion != version) {
+        unbuiltFile = document;
+        unbuiltVersion = version;
+        unbuiltSince = GetTime();
+        return;
+    }
+    constexpr double BUILD_DELAY = 1.0;  // seconds after the last edit
+    if (GetTime() - unbuiltSince < BUILD_DELAY) {
+        return;
+    }
+    builtFile = document;
+    builtVersion = version;
+    Translation translation = TranslateFile(*document);
+    if (translation.succeeded) {
+        programBuild.Start(std::move(translation.cpp));
+    }
+}
+
 inline void ProcessRunRequest(Editor& editor) {
     if (stopRequested) {
         stopRequested = false;
@@ -198,6 +238,8 @@ inline void ProcessRunRequest(Editor& editor) {
             }
             if (translation.succeeded) {
                 runLocations = std::move(translation.locations);
+                // A background build of older code would only delay this run.
+                programBuild.StopUnless(translation.cpp);
                 runJob.Start(std::move(translation.cpp));
             } else {
                 for (auto& error : translation.errors) {
