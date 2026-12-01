@@ -47,7 +47,7 @@ public:
             case Kind::Op:
                 if (IsBuiltinSet(token.text)) {
                     Color(token.ref, SyntaxKind::Type);
-                } else if (token.text == "∞" || token.text == "∅") {
+                } else if (token.text == "∞" || token.text == "∅" || token.text == "î") {
                     Color(token.ref, SyntaxKind::Constant);
                 }
                 break;

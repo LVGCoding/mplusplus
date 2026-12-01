@@ -879,7 +879,8 @@ private:
             case Kind::Word:
                 return token.text != "mod" && token.text != "in";
             case Kind::Op:
-                return token.text == "(" || token.text == "∞" || token.text == "∅";
+                return token.text == "(" || token.text == "∞" || token.text == "∅" ||
+                       token.text == "î";
             case Kind::Structure:
                 return token.shape != Shape::Power && token.shape != Shape::Subscript;
             default:
@@ -889,8 +890,13 @@ private:
 
     // Writing two values next to each other multiplies them only where it
     // can't mean anything else: after a number (2x), next to a structure
-    // (x√2, ½x), or after a closing parenthesis ((a+b)(a−b)).
+    // (x√2, ½x), next to the imaginary unit (2πî, xî), or after a closing
+    // parenthesis ((a+b)(a−b)).
     void CheckJuxtaposition(const Token& before, const Token& after) {
+        if ((before.IsOp("î") || after.IsOp("î")) && before.kind != Kind::String &&
+            after.kind != Kind::String) {
+            return;
+        }
         if (before.kind == Kind::Number && after.kind != Kind::Number &&
             after.kind != Kind::String) {
             return;
@@ -1140,6 +1146,12 @@ private:
                 if (token.IsOp("∞")) {
                     Advance();
                     return MakeExpr(Expr::Kind::Infinity, token.ref);
+                }
+                if (token.IsOp("î")) {
+                    Advance();
+                    auto unit = MakeExpr(Expr::Kind::Constant, token.ref);
+                    unit->text = "î";
+                    return unit;
                 }
                 if (IsBuiltinSet(token)) {
                     // A set as a value: only useful as T* (a new list), which

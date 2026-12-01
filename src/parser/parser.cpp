@@ -178,7 +178,7 @@ private:
             } else if (token.size() > 1 && token[0] == '\\' &&
                        BigOpNode::KindFromCommand(std::string_view(token).substr(1))) {
                 node = ParseBigOp();
-            } else if (token == "\\mathbb") {
+            } else if (token == "\\mathbb" || token == "\\hat") {
                 node = ParseBlackboard();
             } else if (token.size() > 1 && token[0] == '\\') {
                 const std::string_view name = std::string_view(token).substr(1);
@@ -258,11 +258,13 @@ private:
         return position_ + 1 < tokens_.size() && IsLetter(tokens_[position_ + 1][0]);
     }
 
-    // \mathbb{R} and the other built-in sets in SymbolNode's table.
+    // \mathbb{R} and the other built-in sets, and \hat{i}: symbols in
+    // SymbolNode's table written as a command with one braced letter.
     std::unique_ptr<EditorNode> ParseBlackboard() {
         if (position_ + 3 < tokens_.size() && tokens_[position_ + 1] == "{" &&
             tokens_[position_ + 3] == "}") {
-            const std::string name = "mathbb{" + tokens_[position_ + 2] + "}";
+            const std::string name =
+                tokens_[position_].substr(1) + "{" + tokens_[position_ + 2] + "}";
             if (auto index = SymbolNode::IndexOf(name)) {
                 position_ += 4;
                 return std::make_unique<SymbolNode>(*index);

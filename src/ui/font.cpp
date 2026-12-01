@@ -39,7 +39,9 @@ void LoadFontTable(Font fonts[]) {
         std::vector<int> list;
         std::vector<std::string_view> glyphs;
         for (const auto& symbol : SymbolNode::Symbols()) {
-            glyphs.push_back(symbol.glyph);
+            if (!symbol.bodyFont) {
+                glyphs.push_back(symbol.glyph);
+            }
         }
         for (const auto kind : {BigOpNode::Kind::SUM, BigOpNode::Kind::PRODUCT,
                                 BigOpNode::Kind::UNION, BigOpNode::Kind::INTERSECTION}) {

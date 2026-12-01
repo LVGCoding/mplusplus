@@ -91,7 +91,10 @@ inline double pow(int at, double base, double exponent) {
 }
 
 inline double sqrt(int at, double x) {
-    if (x < 0) fail_at(at, "square root of a negative number (" + to_text(x) + ")");
+    if (x < 0) {
+        fail_at(at, "square root of a negative number (" + to_text(x) +
+                        "); for a complex root, make it complex: √(x + 0î)");
+    }
     return std::sqrt(x);
 }
 

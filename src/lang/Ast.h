@@ -15,7 +15,7 @@ struct TypeInfo;
 
 // Types of values. Error marks an expression that already has a reported
 // problem, so one mistake doesn't cause a cascade of messages.
-// Vector is a column of reals (ℝⁿ), Matrix a grid of reals (ℝ^{n×m}); their
+// Complex is ℂ; ℤ and ℝ widen to it. Vector is a column of reals (ℝⁿ), Matrix a grid of reals (ℝ^{n×m}); their
 // sizes are checked when the program runs. Sets hold whole numbers, reals or
 // strings; EmptySet is ∅ (or {}) before it is known what it will hold.
 // Struct, List and Map have details in `info` (see TypeInfo).
@@ -24,7 +24,7 @@ struct TypeInfo;
 // details too.
 struct Type {
     enum Kind {
-        Error, Void, Int, Real, Bool, String, Vector, Matrix,
+        Error, Void, Int, Real, Complex, Bool, String, Vector, Matrix,
         SetInt, SetReal, SetString, EmptySet,
         Struct, List, Map, Figure,
     };
@@ -106,7 +106,7 @@ struct Expr {
         Bool,     // text: "true" / "false"
         String,   // text
         Infinity, // ∞
-        Constant, // a built-in constant: text "π" or "e"
+        Constant, // a built-in constant: text "π", "e" or "î" (the imaginary unit)
         Name,     // text as written ("α"), ident for C++ ("alpha")
         Unary,    // op ("−", "+", "¬"), args {operand}
         Binary,   // op ("+", "−", "⋅", "×", "/", "mod", "∧", "∨", "⊕"), args {left, right}

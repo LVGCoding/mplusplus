@@ -1,2 +1,3 @@
 \alpha:=1
 print(\alpha)
+\beta\in\mathbb{C}:=1

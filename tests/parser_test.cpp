@@ -75,6 +75,8 @@ TEST(Parser,
               R"(text("x "), symbol(in), text(" "), symbol(mathbb{R}))");
     EXPECT_EQ(ParseAndDescribe("x \\in y"), R"(text("x "), symbol(in), text("y"))");
     EXPECT_EQ(ParseAndDescribe("x\\leftarrow 1"), R"(text("x"), symbol(leftarrow), text(" 1"))");
+    EXPECT_EQ(ParseAndDescribe("4\\hat{i}x"), R"(text("4"), symbol(hat{i}), text("x"))");
+    EXPECT_EQ(ParseAndDescribe("\\hat{x}"), R"(text("\hat"), group(text("x")))");
 }
 
 TEST(Parser,

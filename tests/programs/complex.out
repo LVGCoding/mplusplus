@@ -1,0 +1,9 @@
+3 + 4i 2 - i i -i 2i 5 + 3i 1 + 5i 10 + 5i 0.4 + 2.2i
+5 3 4 3 - 4i 1.57079632679 -1 -i -i
+-1 true 2i 1 + 1.73205080757i
+true true 2 5 i 3.14159265359i
+[-1 + 2i, -1 - 2i]
+true 1
+[i, 2i, 3i] true z = 3 + 4i
+7 7 + i
+! Row 18: division by zero

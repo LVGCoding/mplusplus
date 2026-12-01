@@ -517,6 +517,37 @@ TEST(Check, VectorsAndMatrices) {
     EXPECT_EQ(FirstError("print(I_{3} + 0_{3 \\times 3}, 1_{2})"), "");
 }
 
+TEST(Check, ComplexNumbers) {
+    EXPECT_EQ(FirstError("z := 3 + 4\\hat{i}\nw \\in \\mathbb{C} := 2\nw \\leftarrow w \\cdot z\n"
+                         "print(|z|, re(z), conj(z), \\sqrt{z}, e^{\\hat{i}\\pi}, sin(z), "
+                         "z = w, z \\approx w)"),
+              "");
+    // î is a symbol, not a name: it multiplies by being written next to
+    // anything, and i stays an ordinary name.
+    EXPECT_EQ(ParseExpression("2\\pi\\hat{i}"), "(print (⋅ (⋅ 2 π) î))");
+    EXPECT_EQ(ParseExpression("x\\hat{i}"), "(print (⋅ x î))");
+    EXPECT_EQ(FirstError("print(i)"), "i isn't defined.");
+    EXPECT_EQ(FirstError("for i \\in 1..3 \\{ x \\in \\mathbb{Z} := i \\}"), "");
+    EXPECT_EQ(FirstError("x \\in \\mathbb{R} := 2\\hat{i}"),
+              "x is in ℝ, but this is a complex number (ℂ). Use re(…), im(…) or |…| for a real "
+              "number, or declare x ∈ ℂ.");
+    EXPECT_EQ(FirstError("print(\\hat{i} < 2)"),
+              "Complex numbers have no order, so < can't compare them; = ≠ and ≈ can. To compare "
+              "sizes, write |z|.");
+    EXPECT_EQ(FirstError("print(floor(\\hat{i}))"),
+              "floor needs real numbers, but this is a complex number (ℂ).");
+    EXPECT_EQ(FirstError("print(log2(\\hat{i}))"),
+              "log2 needs real numbers, but this is a complex number (ℂ).");
+    EXPECT_EQ(FirstError("print(2\\hat{i} mod 2)"),
+              "mod needs real numbers, but this is a complex number (ℂ).");
+    EXPECT_EQ(FirstError("print(\\{\\hat{i}\\})"), "A set can hold real numbers or strings, not ℂ.");
+    EXPECT_EQ(FirstError("v \\in \\mathbb{C}^{3}"),
+              "Vectors and matrices of complex numbers aren't supported yet; they hold real "
+              "numbers: write ℝ^… .");
+    EXPECT_EQ(FirstError("v := \\begin{pmatrix}1\\\\2\\end{pmatrix}\nprint(v_{\\hat{i}})"),
+              "An index must be a whole number (ℤ), but this is in ℂ.");
+}
+
 TEST(Parse, Sets) {
     EXPECT_EQ(ParseExpression("\\{1, 2, 5..9\\}"), "(print (set 1 2 (.. 5 9)))");
     EXPECT_EQ(ParseExpression("\\{\\}"), "(print ∅)");

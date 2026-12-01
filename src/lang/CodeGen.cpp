@@ -18,6 +18,7 @@ std::string CppType(const Type& type) {
                    ">";
         case Type::Int: return "std::int64_t";
         case Type::Real: return "double";
+        case Type::Complex: return "mpp::Complex";
         case Type::Bool: return "bool";
         case Type::String: return "std::string";
         case Type::Vector: return "mpp::Vector";
@@ -431,6 +432,14 @@ private:
         return expr.type == Type::Int ? "double(" + code + ")" : code;
     }
 
+    // `expr` as a complex number (ℤ and ℝ values are converted).
+    std::string ComplexOf(const Expr& expr) {
+        if (expr.type == Type::Complex) {
+            return Expression(expr);
+        }
+        return "mpp::Complex(" + Real(expr) + ")";
+    }
+
     // Arguments for a runtime function: as doubles if `real`, else as they are.
     std::string Args(const Expr& expr, bool real) {
         std::string code;
@@ -451,6 +460,7 @@ private:
             case Expr::Kind::String: return "std::string(" + Quote(expr.text) + ")";
             case Expr::Kind::Infinity: return "mpp::infinity";
             case Expr::Kind::Constant:
+                if (expr.text == "î") return "mpp::imaginary_unit";
                 return expr.text == "π" ? "std::numbers::pi" : "std::numbers::e";
             case Expr::Kind::Name:
                 if (expr.access == "family") {
@@ -476,10 +486,17 @@ private:
                     return "mpp::divide(" + Loc(expr.args[1]->ref) + ", " +
                            Expression(*expr.args[0]) + ", " + Real(*expr.args[1]) + ")";
                 }
+                if (expr.type == Type::Complex) {
+                    return "mpp::div(" + Loc(expr.args[1]->ref) + ", " +
+                           ComplexOf(*expr.args[0]) + ", " + ComplexOf(*expr.args[1]) + ")";
+                }
                 return "mpp::div(" + Loc(expr.args[1]->ref) + Args(expr, true) + ")";
             case Expr::Kind::Power:
                 if (expr.type == Type::Matrix) {
                     return "mpp::pow(" + Loc(expr.ref) + Args(expr, false) + ")";
+                }
+                if (expr.type == Type::Complex) {
+                    return ComplexPower(expr);
                 }
                 return "mpp::pow(" + Loc(expr.ref) + Args(expr, expr.type == Type::Real) + ")";
             case Expr::Kind::Matrix: return MatrixLiteral(expr);
@@ -488,6 +505,13 @@ private:
                 return "mpp::transpose(" + Expression(*expr.args[0]) + ")";
             case Expr::Kind::All: return "mpp::all";
             case Expr::Kind::Root:
+                if (expr.type == Type::Complex) {
+                    if (expr.args.size() == 1) {
+                        return "mpp::sqrt(" + Loc(expr.ref) + ", " + ComplexOf(*expr.args[0]) + ")";
+                    }
+                    return "mpp::root(" + Loc(expr.ref) + ", " + ComplexOf(*expr.args[0]) + ", " +
+                           Real(*expr.args[1]) + ")";
+                }
                 if (expr.args.size() == 1) {
                     return "mpp::sqrt(" + Loc(expr.ref) + Args(expr, true) + ")";
                 }
@@ -542,6 +566,9 @@ private:
     std::string As(const Expr& expr, Type type) {
         if (type == Type::Real) {
             return Real(expr);
+        }
+        if (type == Type::Complex) {
+            return ComplexOf(expr);
         }
         if (expr.type == Type::EmptySet && type != Type::EmptySet) {
             return std::string(CppType(type)) + "{}";
@@ -759,6 +786,21 @@ private:
         return code + ")";
     }
 
+    // A power whose result is complex: e^z is exp(z), and a whole exponent is
+    // multiplied out, so i² is exactly −1.
+    std::string ComplexPower(const Expr& expr) {
+        const Expr& base = *expr.args[0];
+        const Expr& exponent = *expr.args[1];
+        const std::string at = Loc(expr.ref);
+        if (base.kind == Expr::Kind::Constant && base.text == "e") {
+            return "mpp::exp(" + at + ", " + ComplexOf(exponent) + ")";
+        }
+        if (exponent.type == Type::Int) {
+            return "mpp::pow(" + at + ", " + ComplexOf(base) + ", " + Expression(exponent) + ")";
+        }
+        return "mpp::pow(" + at + ", " + ComplexOf(base) + ", " + ComplexOf(exponent) + ")";
+    }
+
     // An operator on vectors or matrices (the checker set expr.access).
     std::string ArrayBinary(const Expr& expr) {
         const std::string& how = expr.access;
@@ -806,6 +848,14 @@ private:
         if (op == "∧" || op == "∨" || op == "⊕") {
             const char* cpp = op == "∧" ? " && " : op == "∨" ? " || " : " != ";
             return "(" + Expression(*expr.args[0]) + cpp + Expression(*expr.args[1]) + ")";
+        }
+        if (expr.type == Type::Complex) {
+            const std::string a = ComplexOf(*expr.args[0]);
+            const std::string b = ComplexOf(*expr.args[1]);
+            if (op == "/") {
+                return "mpp::div(" + Loc(expr.args[1]->ref) + ", " + a + ", " + b + ")";
+            }
+            return "(" + a + (op == "+" ? " + " : op == "−" ? " - " : " * ") + b + ")";
         }
         const bool real = expr.type == Type::Real;
         auto side = [&](const Expr& e) { return real ? Real(e) : Expression(e); };
@@ -871,12 +921,16 @@ private:
             return std::string(op == "≠" ? "(!" : "(") + "mpp::equal(" + a + ", " + b + "))";
         }
         bool anyReal = false;
+        bool anyComplex = false;
         for (const auto& arg : expr.args) {
             anyReal |= arg->type == Type::Real;
+            anyComplex |= arg->type == Type::Complex;
         }
         std::vector<std::string> values;
         for (const auto& arg : expr.args) {
-            values.push_back(anyReal ? Real(*arg) : Expression(*arg));
+            values.push_back(anyComplex ? ComplexOf(*arg)
+                             : anyReal  ? Real(*arg)
+                                        : Expression(*arg));
         }
         if (expr.ops.size() == 1) {
             return Comparison(expr.ops[0], values[0], values[1]);
@@ -997,6 +1051,14 @@ private:
             std::string code = "mpp::" + expr.text + "(" + Loc(expr.ref);
             for (const auto& arg : expr.args) {
                 code += ", " + (expr.text == "norm" ? Real(*arg) : Expression(*arg));
+            }
+            return code + ")";
+        }
+        if (function->result == BuiltinFunction::Result::Part ||
+            (function->result == BuiltinFunction::Result::Real && expr.type == Type::Complex)) {
+            std::string code = "mpp::" + expr.text + "(" + Loc(expr.ref);
+            for (const auto& arg : expr.args) {
+                code += ", " + ComplexOf(*arg);
             }
             return code + ")";
         }

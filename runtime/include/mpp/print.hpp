@@ -5,6 +5,8 @@
 #include <Eigen/Dense>
 
 #include <algorithm>
+#include <cmath>
+#include <complex>
 #include <cstdint>
 #include <format>
 #include <vector>
@@ -26,6 +28,20 @@ inline std::string to_text(double value) {
     if (value == 0) return "0";  // also for −0
     std::string text = std::format("{:.12g}", value);
     return text;
+}
+
+// A complex number as 3 + 4i, 2 - i, 4i or 3. A part smaller than the
+// rounding of the other (12 digits) is left out, so e^{iπ} prints as -1.
+inline std::string to_text(const std::complex<double>& value) {
+    double re = value.real();
+    double im = value.imag();
+    const double scale = std::max(std::abs(re), std::abs(im));
+    if (std::abs(re) <= 1e-12 * scale) re = 0;
+    if (std::abs(im) <= 1e-12 * scale) im = 0;
+    if (im == 0) return to_text(re);
+    const std::string imaginary = (std::abs(im) == 1 ? "" : to_text(std::abs(im))) + "i";
+    if (re == 0) return (im < 0 ? "-" : "") + imaginary;
+    return to_text(re) + (im < 0 ? " - " : " + ") + imaginary;
 }
 
 // A vector as (1, 2, 3).

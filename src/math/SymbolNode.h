@@ -27,6 +27,9 @@ public:
         // What is drawn, as UTF-8.
         std::string_view glyph;
         Kind kind = Kind::Ordinary;
+        // Drawn with the body font, which has the glyph (î) when the math
+        // font doesn't.
+        bool bodyFont = false;
     };
 
     // Every symbol, in the order the math menu lists them.

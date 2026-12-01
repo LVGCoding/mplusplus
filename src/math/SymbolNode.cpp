@@ -13,7 +13,7 @@ namespace {
 constexpr auto R = SymbolNode::Kind::Relation;
 constexpr auto O = SymbolNode::Kind::Operator;
 
-constexpr std::array<SymbolNode::Symbol, 34> SYMBOLS = {{
+constexpr std::array<SymbolNode::Symbol, 35> SYMBOLS = {{
     // Built-in sets.
     {"mathbb{N}", "ℕ"},
     {"mathbb{Z}", "ℤ"},
@@ -42,6 +42,7 @@ constexpr std::array<SymbolNode::Symbol, 34> SYMBOLS = {{
     {"top", "⊤"},
     {"infty", "∞"},
     {"emptyset", "∅"},
+    {"hat{i}", "î", SymbolNode::Kind::Ordinary, true},  // the imaginary unit
     // Comparison.
     {"neq", "≠", R},
     {"leq", "≤", R},
@@ -89,7 +90,8 @@ void SymbolNode::Render(const RenderContext& context) {
     const auto side = static_cast<uint16_t>(std::lround(room * context.fontSize));
     CLAY(GetClayId(), {.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
                                   .padding = {side, side, 0, 0}}}) {
-        node_style::Text(GetSymbol().glyph, context.fontSize, FONT_MATH);
+        node_style::Text(GetSymbol().glyph, context.fontSize,
+                         GetSymbol().bodyFont ? FONT_BODY : FONT_MATH);
     }
 }
 

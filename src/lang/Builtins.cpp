@@ -1,6 +1,7 @@
 #include "Builtins.h"
 
 #include <array>
+#include <initializer_list>
 
 namespace lang {
 
@@ -9,7 +10,7 @@ using R = BuiltinFunction::Result;
 
 // The runtime (runtime/include/mpp/scalar.hpp) has a function of the same
 // name in namespace mpp for each of these, except print.
-constexpr std::array<BuiltinFunction, 37> FUNCTIONS = {{
+constexpr std::array<BuiltinFunction, 41> FUNCTIONS = {{
     {"print", 0, -1, R::Void},
     {"sin"}, {"cos"}, {"tan"},
     {"arcsin"}, {"arccos"}, {"arctan"},
@@ -23,6 +24,11 @@ constexpr std::array<BuiltinFunction, 37> FUNCTIONS = {{
     {"sign", 1, 1, R::Int},
     {"min", 2, -1, R::Numeric},
     {"max", 2, -1, R::Numeric},
+    // Complex numbers.
+    {"re", 1, 1, R::Part},
+    {"im", 1, 1, R::Part},
+    {"arg", 1, 1, R::Part},
+    {"conj", 1, 1, R::Part},
     // Vectors and matrices.
     {"det", 1, 1, R::Special},
     {"trace", 1, 1, R::Special},
@@ -53,6 +59,17 @@ const BuiltinFunction* FindBuiltinFunction(std::string_view name) {
         }
     }
     return nullptr;
+}
+
+bool ComplexCapable(std::string_view name) {
+    // The runtime (runtime/include/mpp/complex.hpp) has these for ℂ.
+    for (std::string_view capable : {"sin", "cos", "tan", "arcsin", "arccos", "arctan", "sinh",
+                                     "cosh", "tanh", "exp", "ln", "log10", "sqrt"}) {
+        if (name == capable) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace lang

@@ -19,6 +19,7 @@ std::string TypeName(const Type& type) {
             return TypeName(type.info->element) + "^(" + TypeName(type.info->key) + ")";
         case Type::Int: return "ℤ";
         case Type::Real: return "ℝ";
+        case Type::Complex: return "ℂ";
         case Type::Bool: return "𝔹";
         case Type::String: return "Σ*";
         case Type::Vector: return "ℝ^n";
@@ -35,7 +36,9 @@ std::string TypeName(const Type& type) {
 
 namespace {
 
+// Real numbers (ℤ, ℝ): those with an order. IsScalar adds ℂ.
 bool IsNumeric(Type type) { return type == Type::Int || type == Type::Real; }
+bool IsScalar(Type type) { return IsNumeric(type) || type == Type::Complex; }
 bool IsArray(Type type) { return type == Type::Vector || type == Type::Matrix; }
 bool IsSet(Type type) {
     return type == Type::SetInt || type == Type::SetReal || type == Type::SetString ||
@@ -66,8 +69,17 @@ Type WithDims(Type element, std::size_t dims) {
     return dims == 1 ? Type::Vector : Type::Matrix;
 }
 
-// The type of an arithmetic result: ℝ if either side is ℝ.
-Type Join(Type a, Type b) { return a == Type::Real || b == Type::Real ? Type::Real : Type::Int; }
+// The type of an arithmetic result: ℂ if either side is ℂ, else ℝ if either
+// side is ℝ.
+Type Join(Type a, Type b) {
+    if (a == Type::Complex || b == Type::Complex) return Type::Complex;
+    return a == Type::Real || b == Type::Real ? Type::Real : Type::Int;
+}
+
+// Why `item`, of type `type`, can't be an index.
+std::string NotAnIndex(const Expr&, Type type) {
+    return "An index must be a whole number (ℤ), but this is in " + TypeName(type) + ".";
+}
 
 std::string Row(const SourceRef& ref) { return "row " + std::to_string(ref.Row() + 1); }
 
@@ -76,6 +88,7 @@ std::string Row(const SourceRef& ref) { return "row " + std::to_string(ref.Row()
 Type SetType(const std::string& set, bool& natural) {
     natural = set == "ℕ";
     if (set == "ℝ") return Type::Real;
+    if (set == "ℂ") return Type::Complex;
     if (set == "ℤ" || set == "ℕ") return Type::Int;
     if (set == "𝔹") return Type::Bool;
     if (set == "Σ*") return Type::String;
@@ -87,7 +100,7 @@ Type SetType(const std::string& set, bool& natural) {
 Type Unify(Type a, Type b, bool& ok) {
     ok = true;
     if (a == Type::Error || b == Type::Error) return Type::Error;
-    if (IsNumeric(a) && IsNumeric(b)) return Join(a, b);
+    if (IsScalar(a) && IsScalar(b)) return Join(a, b);
     if (a == b) {
         ok = SameType(a, b);
         return ok ? a : Type(Type::Error);
@@ -292,6 +305,7 @@ private:
         }
         if (target == Type::Error || value == Type::Error ||
             (target == Type::Real && value == Type::Int) ||
+            (target == Type::Complex && IsNumeric(value)) ||
             (IsSet(target) && value == Type::EmptySet) ||
             (target == Type::SetReal && value == Type::SetInt)) {
             return true;
@@ -301,6 +315,9 @@ private:
         } else if (target == Type::Int && value == Type::Real) {
             Error(name + " is in " + targetName + ", but this is a real number (ℝ). Use "
                   "floor(…), ceil(…) or round(…) to make it whole.", ref);
+        } else if (IsNumeric(target) && value == Type::Complex) {
+            Error(name + " is in " + targetName + ", but this is a complex number (ℂ). Use "
+                  "re(…), im(…) or |…| for a real number, or declare " + name + " ∈ ℂ.", ref);
         } else {
             Error(name + " is in " + targetName + ", but this is in " + TypeName(value) + ".",
                   ref);
@@ -522,7 +539,11 @@ private:
             return element;
         }
         if (element != Type::Real || natural) {
-            Error("Vectors and matrices hold real numbers: write ℝ^… .", ref);
+            Error(element == Type::Complex
+                      ? "Vectors and matrices of complex numbers aren't supported yet; they hold "
+                        "real numbers: write ℝ^… ."
+                      : "Vectors and matrices hold real numbers: write ℝ^… .",
+                  ref);
             return Type::Error;
         }
         if (dims.size() > 2) {
@@ -610,9 +631,7 @@ private:
             }
             const Type type = CheckExpr(*item);
             if (type != Type::Int && type != Type::Error) {
-                Error("An index must be a whole number (ℤ), but this is in " +
-                          std::string(TypeName(type)) + ".",
-                      item->ref);
+                Error(NotAnIndex(*item, type), item->ref);
                 ok = false;
             }
             ok &= type != Type::Error;
@@ -665,7 +684,8 @@ private:
             Type element = value;
             if (IsNumeric(value)) {
                 element = Type::Real;
-            } else if (value != Type::Bool && value != Type::String) {
+            } else if (value != Type::Bool && value != Type::String &&
+                       value != Type::Complex) {
                 Error("A family holds numbers, true/false or strings, not " +
                           std::string(TypeName(value)) + ".",
                       statement.value->ref);
@@ -864,8 +884,7 @@ private:
                                                               index == Type::Int))) {
                 Error(map ? "The keys of " + name + " are in " + TypeName(wanted) +
                                 ", but this is in " + TypeName(index) + "."
-                          : "An index must be a whole number (ℤ), but this is in " +
-                                TypeName(index) + ".",
+                          : NotAnIndex(*statement.indices[0], index),
                       statement.indices[0]->ref);
                 return;
             }
@@ -1306,6 +1325,9 @@ private:
         for (auto& arg : expr.args) {
             if (arg->type == Type::Error) {
                 ok = false;
+            } else if (arg->type == Type::Complex) {
+                Error(what + " needs real numbers, but this is a complex number (ℂ).", arg->ref);
+                ok = false;
             } else if (!IsNumeric(arg->type)) {
                 Error(what + " needs numbers, but this is in " + TypeName(arg->type) + ".",
                       arg->ref);
@@ -1313,6 +1335,29 @@ private:
             }
         }
         return ok;
+    }
+
+    // Like RequireNumbers, but complex numbers are fine too.
+    bool RequireScalars(Expr& expr, const std::string& what) {
+        bool ok = true;
+        for (auto& arg : expr.args) {
+            if (arg->type == Type::Error) {
+                ok = false;
+            } else if (!IsScalar(arg->type)) {
+                Error(what + " needs numbers, but this is in " + TypeName(arg->type) + ".",
+                      arg->ref);
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    // ℂ if any argument is ℂ, else `otherwise`.
+    static Type ComplexOr(const Expr& expr, Type otherwise) {
+        for (const auto& arg : expr.args) {
+            if (arg->type == Type::Complex) return Type::Complex;
+        }
+        return otherwise;
     }
 
     Type CheckArgs(Expr& expr) {
@@ -1334,8 +1379,8 @@ private:
             case Expr::Kind::Number: return CheckNumber(expr);
             case Expr::Kind::Bool: return Type::Bool;
             case Expr::Kind::String: return Type::String;
-            case Expr::Kind::Infinity:
-            case Expr::Kind::Constant: return Type::Real;
+            case Expr::Kind::Infinity: return Type::Real;
+            case Expr::Kind::Constant: return expr.text == "î" ? Type::Complex : Type::Real;
             case Expr::Kind::Name: return CheckName(expr);
             case Expr::Kind::Call: return CheckCall(expr, statement);
             case Expr::Kind::Cases: return CheckCases(expr);
@@ -1358,7 +1403,7 @@ private:
                 }
                 const Type set = SetOf(element);
                 if (set == Type::Error) {
-                    Error("A set can hold numbers or strings, not " +
+                    Error("A set can hold real numbers or strings, not " +
                               std::string(TypeName(element)) + ".",
                           expr.args[1]->ref);
                 }
@@ -1444,7 +1489,7 @@ private:
                 if (IsArray(expr.args[0]->type)) {
                     return expr.args[0]->type;
                 }
-                return RequireNumbers(expr, expr.op) ? expr.args[0]->type : Type::Error;
+                return RequireScalars(expr, expr.op) ? expr.args[0]->type : Type::Error;
             case Expr::Kind::Binary: return CheckBinary(expr);
             case Expr::Kind::Matrix: {
                 if (!RequireNumbers(expr, "A matrix")) {
@@ -1467,9 +1512,14 @@ private:
                 if (IsArray(expr.args[0]->type) && IsNumeric(expr.args[1]->type)) {
                     return expr.args[0]->type;
                 }
-                return RequireNumbers(expr, "A fraction") ? Type::Real : Type::Error;
+                return RequireScalars(expr, "A fraction") ? ComplexOr(expr, Type::Real)
+                                                          : Type::Error;
             case Expr::Kind::Root:
-                return RequireNumbers(expr, "A root") ? Type::Real : Type::Error;
+                if (expr.args.size() == 2 && expr.args[1]->type == Type::Complex) {
+                    Error("The degree of a root must be a real number.", expr.args[1]->ref);
+                    return Type::Error;
+                }
+                return RequireScalars(expr, "A root") ? ComplexOr(expr, Type::Real) : Type::Error;
             case Expr::Kind::Power: {
                 if (expr.args[0]->type == Type::Matrix) {
                     if (expr.args[1]->type != Type::Int) {
@@ -1486,8 +1536,11 @@ private:
                           expr.args[0]->ref);
                     return Type::Error;
                 }
-                if (!RequireNumbers(expr, "A power")) {
+                if (!RequireScalars(expr, "A power")) {
                     return Type::Error;
+                }
+                if (ComplexOr(expr, Type::Real) == Type::Complex) {
+                    return Type::Complex;
                 }
                 // ℤ to a ℤ power stays whole, unless the exponent is written
                 // negative (2^{-1} is ½).
@@ -1619,12 +1672,14 @@ private:
                   expr.opRef.Empty() ? expr.ref : expr.opRef);
             return Type::Error;
         }
-        const std::string what = op == "mod" ? "mod" : op;
-        if (!RequireNumbers(expr, what)) {
+        if (op == "mod") {
+            return RequireNumbers(expr, op) ? Join(left, right) : Type::Error;
+        }
+        if (!RequireScalars(expr, op)) {
             return Type::Error;
         }
         if (op == "/") {
-            return Type::Real;
+            return Join(Join(left, right), Type::Real);
         }
         return Join(left, right);
     }
@@ -1672,7 +1727,7 @@ private:
             } else {
                 type = CheckExpr(*item);
                 if (type != Type::Error && SetOf(type) == Type::Error) {
-                    Error("A set can hold numbers or strings, not " +
+                    Error("A set can hold real numbers or strings, not " +
                               std::string(TypeName(type)) + ".",
                           item->ref);
                     type = Type::Error;
@@ -1910,7 +1965,7 @@ private:
         if (type == Type::Error) {
             return Type::Error;
         }
-        if (numbers && !IsNumeric(type)) {
+        if (numbers && !IsScalar(type)) {
             Error(std::string(symbol) + " needs numbers, but this is in " + TypeName(type) + ".",
                   expr.args[1]->ref);
             return Type::Error;
@@ -1941,6 +1996,7 @@ private:
                 case Type::Matrix: return "a matrix";
                 case Type::Int:
                 case Type::Real: return "a number";
+                case Type::Complex: return "a complex number";
                 default: return std::string("something in ") + TypeName(type);
             }
         };
@@ -2076,9 +2132,7 @@ private:
             const Type index = CheckExpr(*expr.args[1]);
             if (index != Type::Int) {
                 if (index != Type::Error) {
-                    Error("An index must be a whole number (ℤ), but this is in " +
-                              std::string(TypeName(index)) + ".",
-                          expr.args[1]->ref);
+                    Error(NotAnIndex(*expr.args[1], index), expr.args[1]->ref);
                 }
                 return Type::Error;
             }
@@ -2102,8 +2156,7 @@ private:
             if (!(index == wanted || (wanted == Type::Real && index == Type::Int))) {
                 Error(map ? "The keys here are in " + TypeName(wanted) + ", but this is in " +
                                 TypeName(index) + "."
-                          : "An index must be a whole number (ℤ), but this is in " +
-                                TypeName(index) + ".",
+                          : NotAnIndex(*expr.args[1], index),
                       expr.args[1]->ref);
                 return Type::Error;
             }
@@ -2146,9 +2199,7 @@ private:
             }
             const Type index = CheckExpr(item);
             if (index != Type::Int && index != Type::Error) {
-                Error("An index must be a whole number (ℤ), but this is in " +
-                          std::string(TypeName(index)) + ".",
-                      item.ref);
+                Error(NotAnIndex(item, index), item.ref);
                 ok = false;
             }
             ok &= index != Type::Error;
@@ -2191,7 +2242,8 @@ private:
                 }
                 const Type element = CheckDomain(*expr.args[1], op.c_str());
                 if (element != Type::Error && a != Type::Error &&
-                    !(IsNumeric(element) && IsNumeric(a)) && element != a) {
+                    !(IsNumeric(element) && IsNumeric(a)) &&
+                    !(element == Type::Complex && IsNumeric(a)) && element != a) {
                     Error("Can't look for " + std::string(TypeName(a)) + " among " +
                               TypeName(element) + ".",
                           expr.args[i]->ref);
@@ -2222,15 +2274,20 @@ private:
                     ok = false;
                 }
             } else if (op == "=" || op == "≠") {
-                if (!(IsNumeric(a) && IsNumeric(b)) && a != b) {
+                if (!(IsScalar(a) && IsScalar(b)) && a != b) {
                     Error("Can't compare " + std::string(TypeName(a)) + " with " +
                               TypeName(b) + ".",
                           Span(expr.args[i]->ref, expr.args[i + 1]->ref));
                     ok = false;
                 }
+            } else if (op != "≈" && (a == Type::Complex || b == Type::Complex)) {
+                Error("Complex numbers have no order, so " + op +
+                          " can't compare them; = ≠ and ≈ can. To compare sizes, write |z|.",
+                      Span(expr.args[i]->ref, expr.args[i + 1]->ref));
+                ok = false;
             } else {
                 for (const Expr* side : {expr.args[i].get(), expr.args[i + 1].get()}) {
-                    if (!IsNumeric(side->type)) {
+                    if (!IsScalar(side->type)) {
                         Error(op + " needs numbers, but this is in " +
                                   TypeName(side->type) + ".",
                               side->ref);
@@ -2383,7 +2440,7 @@ private:
         }
         if (name == "norm") {
             const Type type = expr.args[0]->type;
-            if (!IsArray(type) && !IsNumeric(type)) {
+            if (!IsArray(type) && !IsScalar(type)) {
                 return want(0, Type::Vector, "a vector, matrix or number") ? Type::Real
                                                                            : Type::Error;
             }
@@ -2479,10 +2536,21 @@ private:
                 }
                 return Type::Void;
             case BuiltinFunction::Result::Real:
+                if (ComplexOr(expr, Type::Real) == Type::Complex && ComplexCapable(expr.text)) {
+                    return Type::Complex;
+                }
                 return RequireNumbers(expr, expr.text) ? Type::Real : Type::Error;
+            case BuiltinFunction::Result::Part:
+                if (!RequireScalars(expr, expr.text)) {
+                    return Type::Error;
+                }
+                return expr.text == "conj" ? Type::Complex : Type::Real;
             case BuiltinFunction::Result::Int:
                 return RequireNumbers(expr, expr.text) ? Type::Int : Type::Error;
             case BuiltinFunction::Result::Numeric: {
+                if (expr.text == "abs" && expr.args[0]->type == Type::Complex) {
+                    return Type::Real;  // |z|, the distance from 0
+                }
                 if (!RequireNumbers(expr, expr.text)) {
                     return Type::Error;
                 }

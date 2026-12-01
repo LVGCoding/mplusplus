@@ -395,6 +395,33 @@ with the results protocol in phase 6). Notes:
   first new one is shown. Run from a Graph tab reruns its document.
 - The graph menu gained the x/y scales (stored as `xscale=log`).
 
+### Complex numbers
+
+**Status: done** (added between phases 6 and 7). Notes:
+
+- Type `Complex` (ℂ), `std::complex<double>` at run time (`mpp::Complex`,
+  runtime/include/mpp/complex.hpp). ℤ and ℝ widen to ℂ, never back:
+  storing ℂ in ℝ asks for re, im or |…|.
+- The imaginary unit is `î`, a SymbolNode from the symbol popup, saved as
+  `\hat{i}` (drawn with the body font, which has the glyph; the math font
+  doesn't). Plain `i` stays an ordinary name. Being a symbol, `î` multiplies
+  whatever it is written next to (`2πî`, `xî`, `îπ`) without a `⋅`.
+  Output still writes `i` (`3 + 4i`).
+- `+ − ⋅ /`, fractions, powers, √ and ⁿ√ (principal values: ∛(−8+0î) is
+  1 + 1.732i), unary minus, Σ and ∏. A whole exponent is multiplied out
+  (î² is exactly −1); `e^z` is exp(z). `√` of a negative ℝ is still an
+  error; its message says to write √(x + 0î).
+- Functions: sin cos tan arcsin arccos arctan sinh cosh tanh exp ln log10
+  sqrt give ℂ for a ℂ argument; `|z|`/abs and norm give ℝ; new built-ins
+  re, im, arg (in (−π, π]) and conj. floor, ceil, round, sign, min, max,
+  mod and log2 need real numbers.
+- Comparisons: `= ≠ ≈` only (≈ by distance); `< ≤ > ≥` are an error.
+- ℂ works in variables, parameters, results, struct fields, lists (`ℂ*`),
+  map values, families and cases; not in sets, vectors or matrices (yet),
+  and not in graphs.
+- Printing: `3 + 4i`, `2 - i`, `4i`, `-i`; a part smaller than 1e-12 of the
+  other is dropped, so e^{îπ} prints as `-1`.
+
 ### Phase 7: probability
 
 - Lang: `X ~ Normal(μ, σ²)` and other Boost distributions, `𝔼[X]`, `Var(X)`,
@@ -412,5 +439,5 @@ with the results protocol in phase 6). Notes:
 
 ## Later
 
-Quaternions; set complement; bitwise operators; decorated mutation arrows
+Complex vectors and matrices (eigenvalues that are complex); quaternions; set complement; bitwise operators; decorated mutation arrows
 (←⁺); printing bare expressions notebook-style; TableNodes as data; Windows/MSVC.
