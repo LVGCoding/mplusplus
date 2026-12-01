@@ -1110,6 +1110,69 @@ private:
         return element == Type::Error ? Type::Error : type;
     }
 
+    // The function of an integral or derivative: `body` with the expression's
+    // variable a real number. Returns ℝ or ℂ, or Error after reporting why not.
+    Type CheckCalculusBody(Expr& expr, Expr& body, const std::string& what) {
+        scopes_.emplace_back();
+        if (FindBuiltinFunction(expr.var) || functions_.contains(expr.var)) {
+            Error(expr.var + " is a function; choose another name.", expr.varRef);
+        }
+        scopes_.back()[expr.var] = {Type::Real, false, true, expr.varRef};
+        const Type type = CheckExpr(body);
+        scopes_.pop_back();
+        if (type == Type::Error) {
+            return Type::Error;
+        }
+        if (!IsScalar(type)) {
+            Error(what + " needs a function that gives a number, but this is in " +
+                      (type == Type::Void ? std::string("nothing") : TypeName(type)) + ".",
+                  body.ref);
+            return Type::Error;
+        }
+        return type == Type::Complex ? Type::Complex : Type::Real;
+    }
+
+    // ∫_a^b body dx
+    Type CheckIntegral(Expr& expr) {
+        bool ok = true;
+        for (std::size_t i = 0; i < 2; ++i) {
+            const Type limit = CheckExpr(*expr.args[i]);
+            if (limit != Type::Error && !IsNumeric(limit)) {
+                Error("An integral's limits must be real numbers, but this is in " +
+                          TypeName(limit) + ".",
+                      expr.args[i]->ref);
+            }
+            ok &= IsNumeric(limit);
+        }
+        const Type type = CheckCalculusBody(expr, *expr.args[2], "∫");
+        return ok ? type : Type::Error;
+    }
+
+    // d/dx body (at the x here), or f′(a)
+    Type CheckDerivative(Expr& expr) {
+        Expr& point = *expr.args[1];
+        if (expr.op == "d/dx" && !Lookup(expr.var)) {
+            Error("d/d" + expr.var + " is the slope at the value " + expr.var + " has here, but " +
+                      expr.var + " isn't defined. Define it first, or use a function: f′(2).",
+                  expr.varRef);
+            CheckCalculusBody(expr, *expr.args[0], "d/d" + expr.var);
+            return Type::Error;
+        }
+        const Type at = CheckExpr(point);
+        bool ok = at != Type::Error;
+        if (ok && !IsNumeric(at)) {
+            Error("A derivative is taken at a real number, but " +
+                      std::string(expr.op == "′" ? "this" : expr.var) + " is in " + TypeName(at) +
+                      ".",
+                  point.ref);
+            ok = false;
+        }
+        const std::string what =
+            expr.op == "′" ? expr.args[0]->text + "′" : "d/d" + expr.var;
+        const Type type = CheckCalculusBody(expr, *expr.args[0], what);
+        return ok ? type : Type::Error;
+    }
+
     void CheckReturn(Stmt& statement) {
         if (!context_) {
             Error("return can only be used inside a function.", statement.ref);
@@ -1472,6 +1535,8 @@ private:
                 return field->type;
             }
             case Expr::Kind::Method: return CheckMethod(expr, statement);
+            case Expr::Kind::Integral: return CheckIntegral(expr);
+            case Expr::Kind::Derivative: return CheckDerivative(expr);
             case Expr::Kind::Template:
                 if (CheckArgs(expr) == Type::Error) return Type::Error;
                 return Type::String;

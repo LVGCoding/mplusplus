@@ -44,7 +44,8 @@ void LoadFontTable(Font fonts[]) {
             }
         }
         for (const auto kind : {BigOpNode::Kind::SUM, BigOpNode::Kind::PRODUCT,
-                                BigOpNode::Kind::UNION, BigOpNode::Kind::INTERSECTION}) {
+                                BigOpNode::Kind::UNION, BigOpNode::Kind::INTERSECTION,
+                                BigOpNode::Kind::INTEGRAL}) {
             glyphs.push_back(BigOpNode::Glyph(kind));
         }
         // Written out in plain-text math, such as graph legends (√x, ⌊x⌋).

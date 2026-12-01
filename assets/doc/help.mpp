@@ -104,6 +104,15 @@ print("a is", a, "and a squared is", a^{2})
 % / and fractions always give a real number; use \floor{a/b} and mod for whole-number division.
 % Built in: sin cos tan ln exp sqrt abs round min max, and the constants \pi, e and \infty.
 
+% Integrals and derivatives are worked out numerically.
+% Insert an integral with int; its body runs up to d and the variable:
+print(\int_{0}^{1} x^{2} dx, \int_{0}^{\infty} e^{-x} dx)
+% d/dx (a fraction of d over dx) is the slope at the value x has; f' (type ') is the slope of a function:
+p(x) := x^{3} - 2x
+print(p'(2), p''(2), sin'(0))
+x := 3
+print(\frac{d}{dx} x^{2}, \frac{d^{2}}{dx^{2}} x^{3})
+
 % Complex numbers (\mathbb{C}): \hat{i} (from the symbol popup) is the imaginary unit; i stays an ordinary name.
 z := 3 + 4\hat{i}
 print(z \cdot (1 - \hat{i}), \abs{z}, re(z), im(z), conj(z), arg(z))

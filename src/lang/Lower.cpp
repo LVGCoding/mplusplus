@@ -46,7 +46,7 @@ struct Spelling {
     std::string_view typed;
     std::string_view canonical;
 };
-constexpr std::array<Spelling, 43> OPERATORS = {{
+constexpr std::array<Spelling, 45> OPERATORS = {{
     {":=", ":="}, {"<-", "←"}, {"->", "→"}, {"<=", "≤"}, {">=", "≥"}, {"!=", "≠"},
     {"..", ".."}, {".", "."},  {"@", "@"},
     {"+", "+"},   {"-", "−"},  {"*", "⋅"},  {"/", "/"},  {"^", "^"},  {"(", "("},
@@ -57,6 +57,8 @@ constexpr std::array<Spelling, 43> OPERATORS = {{
     {"−", "−"},   {"·", "⋅"},  {"⋅", "⋅"},  {"×", "×"},  {"÷", "/"},  {"≤", "≤"},
     {"≥", "≥"},   {"≠", "≠"},  {"≈", "≈"},  {"←", "←"},  {"→", "→"},  {"∈", "∈"},
     {"∧", "∧"},   {"∨", "∨"},  {"¬", "¬"},
+    // A derivative: f'(x).
+    {"'", "′"},   {"′", "′"},
 }};
 
 bool IsDigit(char c) { return c >= '0' && c <= '9'; }

@@ -85,6 +85,8 @@ inline std::vector<std::size_t> FilteredMathItems() {
         return lowercaseText;
     };
     const std::string query = lower(mathMenuSearch.Text());
+    // An exact name comes first, so "in" picks \in (∈) before \int.
+    std::vector<std::size_t> exactMatches;
     std::vector<std::size_t> prefixMatches;
     std::vector<std::size_t> substringMatches;
     const auto& items = MathMenuItems();
@@ -94,14 +96,17 @@ inline std::vector<std::size_t> FilteredMathItems() {
             name.erase(0, 1);
         }
         const auto at = name.find(query);
-        if (at == 0) {
+        if (name == query) {
+            exactMatches.push_back(i);
+        } else if (at == 0) {
             prefixMatches.push_back(i);
         } else if (at != std::string::npos) {
             substringMatches.push_back(i);
         }
     }
-    prefixMatches.insert(prefixMatches.end(), substringMatches.begin(), substringMatches.end());
-    return prefixMatches;
+    exactMatches.insert(exactMatches.end(), prefixMatches.begin(), prefixMatches.end());
+    exactMatches.insert(exactMatches.end(), substringMatches.begin(), substringMatches.end());
+    return exactMatches;
 }
 
 // Position just below an element from the last layout (e.g. a menu-bar button).

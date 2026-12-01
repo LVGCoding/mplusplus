@@ -161,6 +161,8 @@ std::string_view BigOpNode::CommandName(Kind kind) {
         return "bigcup";
     case Kind::INTERSECTION:
         return "bigcap";
+    case Kind::INTEGRAL:
+        return "int";
     case Kind::SUM:
         break;
     }
@@ -168,7 +170,8 @@ std::string_view BigOpNode::CommandName(Kind kind) {
 }
 
 std::optional<BigOpNode::Kind> BigOpNode::KindFromCommand(std::string_view name) {
-    for (Kind kind : {Kind::SUM, Kind::PRODUCT, Kind::UNION, Kind::INTERSECTION}) {
+    for (Kind kind :
+         {Kind::SUM, Kind::PRODUCT, Kind::UNION, Kind::INTERSECTION, Kind::INTEGRAL}) {
         if (CommandName(kind) == name) {
             return kind;
         }
@@ -184,6 +187,8 @@ std::string_view BigOpNode::Glyph(Kind kind) {
         return "⋃";
     case Kind::INTERSECTION:
         return "⋂";
+    case Kind::INTEGRAL:
+        return "∫";
     case Kind::SUM:
         break;
     }

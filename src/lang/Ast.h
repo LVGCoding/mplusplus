@@ -137,6 +137,10 @@ struct Expr {
         Member,   // args {object}: object.text
         Method,   // args {object, arguments...}: object.text(arguments), e.g. L.push(x)
         Template, // "Hi ${name}!": ops are the text parts, args the values between them
+        // Numerical calculus; both bind var (always ℝ) in the function:
+        Integral, // ∫_{args[0]}^{args[1]} args[2] d var
+        Derivative, // args {function, point}: the slope of the function (of var) at
+                    // the point; text: the order ("1" or "2"); op: "d/dx" or "′"
     };
 
     Kind kind;
