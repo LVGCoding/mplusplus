@@ -4,5 +4,6 @@ fib(n \in \mathbb{N}) := \begin{cases}n & n < 2\\fib(n - 1) + fib(n - 2) & other
 print(fib(20))
 print(\abs{-3}, \floor{\frac{7}{2}}, \ceil{\frac{7}{2}}, |2 - 5|)
 g(x) := \begin{cases}1 & if x > 0\\-1 & if x < 0\end{cases}
+% g(x) := \begin{cases}1 & if x > 0\\-1 & if x \leq 0\end{cases}
 print(g(3))
 print(g(0))

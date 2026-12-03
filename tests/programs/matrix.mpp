@@ -1,0 +1,3 @@
+print(\begin{bmatrix}1&2\\3&4\end{bmatrix}*3)
+
+print(\begin{bmatrix}1&2\\3&4\end{bmatrix}*\begin{bmatrix}2\\2\end{bmatrix})
