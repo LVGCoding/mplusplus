@@ -6,7 +6,7 @@
 //   layout_state.h         UI state and request flags
 //   layout_editor_view.h   EditorView for the active file
 //   layout_icons.h         custom-drawn icons
-//   layout_menu.h          menu bar, File, Edit, Insert and Run dropdowns
+//   layout_menu.h          menu bar, File, Edit, Insert, View and Run dropdowns
 //   layout_math_menu.h     math popup (open/close, triggers, drawing)
 //   layout_math_menu_items.h  math popup items and what each one does
 //   layout_node_menus.h    graph/table popups and in-node buttons, in one place
@@ -20,6 +20,7 @@
 
 #include "layout_actions.h"
 #include "layout_common.h"
+#include "layout_compiler_setup.h"
 #include "layout_editor_view.h"
 #include "layout_math_menu.h"
 #include "layout_menu.h"
@@ -30,11 +31,12 @@
 #include "layout_tabs.h"
 #include "layout_unsaved_popup.h"
 #include "WheelScroll.h"
+#include "shortcuts.h"
 
 using namespace layout_internal;
 
 bool IsLayoutModalOpen() {
-    return unsavedChangesOpen;
+    return unsavedChangesOpen || compilerSetupOpen;
 }
 
 // With FLAG_WINDOW_HIGHDPI on Windows, raylib reports the screen size in
@@ -101,12 +103,8 @@ bool HandleActiveFileInput(Editor& editor,
     if (!file) {
         return false;
     }
-#if defined(__APPLE__)
-    const bool saveModifier = IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
-#else
-    const bool saveModifier = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-#endif
-    if (saveModifier && IsKeyPressed(KEY_S)) {
+    const bool shortcutModifier = IsShortcutModifierDown();
+    if (shortcutModifier && IsKeyPressed(KEY_S)) {
         // Share the Save button's deferred action, including its Save As dialog.
         saveRequested = true;
         fileMenuOpen = false;
@@ -125,6 +123,31 @@ bool HandleActiveFileInput(Editor& editor,
         // The math popup takes the keyboard while it is open.
         HandleMathMenuKeys(fonts);
         return false;
+    }
+    if (shortcutModifier && IsKeyPressed(KEY_R)) {
+        // Use the menu's deferred Run action, including running a graph's source file.
+        runRequested = true;
+        CloseAllMenus();
+        while (GetCharPressed() > 0) {
+        }
+        return false;
+    }
+    if (dynamic_cast<FileBase*>(file) && !IsAnyMenuOpen() && shortcutModifier) {
+        const auto pressed = [](int key) { return IsKeyPressed(key) || IsKeyPressedRepeat(key); };
+        const bool zoomIn = pressed(KEY_EQUAL) || pressed(KEY_KP_ADD);
+        const bool zoomOut = pressed(KEY_MINUS) || pressed(KEY_KP_SUBTRACT);
+        const bool reset = pressed(KEY_ZERO) || pressed(KEY_KP_0);
+        if (zoomIn || zoomOut || reset) {
+            // '=' also handles '+' with Shift on standard keyboards. Consume
+            // typed characters even at the zoom limits so they cannot edit the file.
+            const bool changed = file->ZoomText(reset ? 0 : zoomIn ? 1 : -1);
+            while (GetCharPressed() > 0) {
+            }
+            if (changed) {
+                ResetEditorCursorBlink();
+            }
+            return changed;  // re-layout and reveal the cursor at the new size
+        }
     }
     bool activity = file->HandleInput(view);
     if (historyActivity) {
@@ -209,6 +232,11 @@ void Layout(Editor& editor) {
         insertMenuOpen = false;
     }
     if (IsKeyPressed(KEY_ESCAPE) ||
+        (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && !Clay_PointerOver(CLAY_ID("ViewMenu")) &&
+         !Clay_PointerOver(CLAY_ID("ViewDropdown")))) {
+        viewMenuOpen = false;
+    }
+    if (IsKeyPressed(KEY_ESCAPE) ||
         (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && !Clay_PointerOver(CLAY_ID("RunMenu")) &&
          !Clay_PointerOver(CLAY_ID("RunDropdown")))) {
         runMenuOpen = false;
@@ -235,6 +263,9 @@ void Layout(Editor& editor) {
         if (insertMenuOpen) {
             LayoutInsertDropdown();
         }
+        if (viewMenuOpen) {
+            LayoutViewDropdown(activeDocument);
+        }
         if (runMenuOpen) {
             LayoutRunDropdown(activeFile);
         }
@@ -247,10 +278,17 @@ void Layout(Editor& editor) {
         if (unsavedChangesOpen && activeFile) {
             UnsavedChangesPopup(*activeFile);
         }
+        if (compilerSetupOpen) {
+            LayoutCompilerSetup();
+        }
     }
 }
 
 void ProcessLayoutActions(Editor& editor) {
+    if (compilerSetupOpen) {
+        ProcessCompilerSetup();
+        return;
+    }
     if (unsavedChangesOpen) {
         ProcessUnsavedChangesAction(editor);
         return;
@@ -264,6 +302,7 @@ void ProcessLayoutActions(Editor& editor) {
     // Apply document mutations after rendering, when Clay no longer borrows their strings.
     ProcessHistoryRequests(editor);
     ProcessClipboardRequests(editor);
+    ProcessZoomRequests(editor);
     ProcessRunRequest(editor);
     ProcessNodeMenus(editor);
     ProcessMathMenuSelection(editor);

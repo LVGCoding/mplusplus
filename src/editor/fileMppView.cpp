@@ -263,7 +263,7 @@ bool FileMpp::ClickAt(float x,
 
 void FileMpp::LayoutContent() const {
     RenderContext context;
-    context.fontSize = editor_style::FONT_SIZE;
+    context.fontSize = EditorFontSize();
     context.activeStructure = ActiveStructure();
     // Lowering every row is quick (no compiler), so the colors are worked
     // out fresh each frame and can never be stale after an edit or undo.
@@ -284,7 +284,7 @@ void FileMpp::LayoutContent() const {
             // matrices grow to fit them.
             CLAY(RowId(i),
                  {.layout = {
-                      .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(editor_style::LINE_HEIGHT)},
+                      .sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(float(EditorLineHeight()))},
                       .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
                       .layoutDirection = CLAY_LEFT_TO_RIGHT}}) {
                 content[i]->RenderChildren(context);
@@ -339,6 +339,15 @@ std::optional<Clay_BoundingBox> FileMpp::CaretBox(const TextMeasure* measure) co
     std::size_t offset = 0;
     const TextNode* text = CursorText(cursorPos, &offset);
     return text ? text->CaretBox(offset, measure) : std::nullopt;
+}
+
+bool FileMpp::ZoomText(int direction) {
+    if (!Tab::ZoomText(direction)) {
+        return false;
+    }
+    goalX_.reset();
+    goalPath_.clear();
+    return true;
 }
 
 bool FileMpp::HandleInput(const EditorView& view) {
@@ -508,7 +517,7 @@ void FileMpp::DrawSelection(const EditorView& view) const {
                 continue;
             }
             if (row != end[0]) {
-                box->width += editor_style::FONT_SIZE / 2.0f;
+                box->width += EditorFontSize() / 2.0f;
             }
             if (box->width > 0) {
                 DrawRectangleRec(*box, SELECTION_COLOR);

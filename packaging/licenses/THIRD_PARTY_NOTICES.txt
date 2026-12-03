@@ -1,0 +1,19 @@
+M++ includes the following third-party software:
+
+raylib 5.5: zlib/libpng license (raylib.txt).
+Native File Dialog Extended 1.2.1: zlib license (nativefiledialog.txt).
+Eigen 3.4.0: MPL 2.0 (Eigen-MPL2.txt; see https://eigen.tuxfamily.org/).
+Boost.Math 1.86.0: Boost Software License 1.0 (Boost.txt).
+Clay: zlib license (included in the source at src/lib/clay.h).
+Liberation Sans: SIL Open Font License 1.1 (LiberationSans-OFL.txt).
+Noto Sans Math: SIL Open Font License 1.1 (assets/font/NotoSansMath-OFL.txt).
+The Windows portable launcher uses miniz 3.1.2: MIT license (miniz.txt).
+
+Upstream sources:
+https://github.com/raysan5/raylib/tree/5.5
+https://github.com/btzy/nativefiledialog-extended/tree/v1.2.1
+https://gitlab.com/libeigen/eigen/-/tree/3.4.0
+https://github.com/boostorg/math/tree/boost-1.86.0
+https://github.com/nicbarker/clay
+https://github.com/liberationfonts/liberation-fonts
+https://github.com/richgel999/miniz/tree/3.1.2

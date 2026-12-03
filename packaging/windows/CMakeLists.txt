@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.20)
+project(mplusplus_portable LANGUAGES C CXX RC)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+include(FetchContent)
+FetchContent_Declare(miniz
+  URL https://github.com/richgel999/miniz/archive/refs/tags/3.1.2.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(miniz)
+if(NOT EXISTS "${MPP_PAYLOAD}" OR NOT MPP_PACKAGE_ID MATCHES "^[a-f0-9]+$")
+  message(FATAL_ERROR "Set MPP_PAYLOAD to the payload ZIP and MPP_PACKAGE_ID to its SHA-256")
+endif()
+file(TO_CMAKE_PATH "${MPP_PAYLOAD}" MPP_PAYLOAD_RC)
+configure_file(payload.rc.in payload.rc @ONLY)
+add_executable(mplusplus_portable WIN32 launcher.cpp "${CMAKE_CURRENT_BINARY_DIR}/payload.rc")
+target_link_libraries(mplusplus_portable PRIVATE miniz)
+target_compile_definitions(mplusplus_portable PRIVATE UNICODE _UNICODE
+  MPP_PACKAGE_ID="${MPP_PACKAGE_ID}")
+set_target_properties(mplusplus_portable PROPERTIES OUTPUT_NAME "M++"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+if(MINGW)
+  target_link_options(mplusplus_portable PRIVATE -municode -static -static-libgcc -static-libstdc++)
+endif()

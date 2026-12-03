@@ -1,5 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
+if(POLICY CMP0177)
+  cmake_policy(SET CMP0177 NEW)
+endif()
 project(mplusplus LANGUAGES C CXX)
+
+option(MPLUSPLUS_PORTABLE "Build release packages with static editor dependencies" OFF)
+set(MPP_RELEASE_VERSION "0.0.0" CACHE STRING "Release bundle version")
+set(MPP_RELEASE_BUILD "1" CACHE STRING "Release bundle build number")
+if(MPLUSPLUS_PORTABLE)
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 # Clay's CLAY({...}) macros rely on designated initializers, which need C++20.
 set(CMAKE_CXX_STANDARD 20)
@@ -22,8 +33,10 @@ set(CUSTOMIZE_BUILD OFF CACHE BOOL "" FORCE)
 
 # Use a system raylib if one matching the version is installed, otherwise
 # download and build it from source.
-find_package(raylib ${RAYLIB_VERSION} QUIET)
-if(NOT raylib_FOUND)
+if(NOT MPLUSPLUS_PORTABLE)
+  find_package(raylib ${RAYLIB_VERSION} QUIET)
+endif()
+if(MPLUSPLUS_PORTABLE OR NOT raylib_FOUND)
   FetchContent_Declare(
     raylib
     URL https://github.com/raysan5/raylib/archive/refs/tags/${RAYLIB_VERSION}.tar.gz
@@ -82,6 +95,7 @@ endfunction()
 # raylib, but tests never open a window as long as they don't call raylib.
 
 add_library(mplusplus_core STATIC
+  src/platform/AppPaths.cpp
   src/editor/editor.cpp
   src/editor/fileBase.cpp
   src/editor/fileText.cpp
@@ -138,13 +152,20 @@ set(MPP_RUNTIME_INCLUDE_DIR ${CMAKE_BINARY_DIR}/runtime/include)
 # Third-party headers only change with the pinned versions above: copy once.
 file(COPY ${eigen_SOURCE_DIR}/Eigen DESTINATION ${MPP_RUNTIME_INCLUDE_DIR})
 file(COPY ${boost_math_SOURCE_DIR}/include/boost DESTINATION ${MPP_RUNTIME_INCLUDE_DIR})
-# Our own runtime changes during development: copy on every build.
+# Our own runtime changes during development. Keep timestamps of unchanged
+# headers: Clang validates them when loading the runtime's precompiled header.
+file(GLOB MPP_RUNTIME_HEADERS CONFIGURE_DEPENDS
+  ${CMAKE_CURRENT_SOURCE_DIR}/runtime/include/mpp/*.hpp)
 add_custom_target(mplusplus_copy_runtime
-  COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_CURRENT_SOURCE_DIR}/runtime/include/mpp ${MPP_RUNTIME_INCLUDE_DIR}/mpp)
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${MPP_RUNTIME_INCLUDE_DIR}/mpp
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${MPP_RUNTIME_HEADERS} ${MPP_RUNTIME_INCLUDE_DIR}/mpp
+  VERBATIM)
 add_dependencies(mplusplus_core mplusplus_copy_runtime)
-target_compile_definitions(mplusplus_core PUBLIC
-  MPP_RUNTIME_INCLUDE_DIR="${MPP_RUNTIME_INCLUDE_DIR}")
+if(NOT MPLUSPLUS_PORTABLE)
+  target_compile_definitions(mplusplus_core PUBLIC
+    MPP_RUNTIME_INCLUDE_DIR="${MPP_RUNTIME_INCLUDE_DIR}")
+endif()
 mplusplus_set_warnings(mplusplus_core)
 
 # --- Executable -------------------------------------------------------------
@@ -167,12 +188,50 @@ if(APPLE)
     "-framework IOKit" "-framework Cocoa" "-framework OpenGL")
 endif()
 
+if(MPLUSPLUS_PORTABLE AND WIN32 AND NOT MSVC)
+  target_link_options(mplusplus PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
+
+if(MPLUSPLUS_PORTABLE AND APPLE)
+  set_target_properties(mplusplus PROPERTIES
+    MACOSX_BUNDLE TRUE
+    OUTPUT_NAME "M++"
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Info.plist.in")
+  set(MPP_INSTALL_RESOURCES "M++.app/Contents/Resources")
+else()
+  set(MPP_INSTALL_RESOURCES ".")
+endif()
+
+install(TARGETS mplusplus
+  BUNDLE DESTINATION . COMPONENT Runtime
+  RUNTIME DESTINATION . COMPONENT Runtime)
+install(DIRECTORY assets DESTINATION "${MPP_INSTALL_RESOURCES}" COMPONENT Runtime)
+install(DIRECTORY "${MPP_RUNTIME_INCLUDE_DIR}/" DESTINATION "${MPP_INSTALL_RESOURCES}/runtime/include"
+  COMPONENT Runtime)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/"
+  DESTINATION "${MPP_INSTALL_RESOURCES}/licenses" COMPONENT Runtime)
+install(FILES "${raylib_SOURCE_DIR}/LICENSE" DESTINATION "${MPP_INSTALL_RESOURCES}/licenses"
+  RENAME raylib.txt COMPONENT Runtime OPTIONAL)
+install(FILES "${nativefiledialog_SOURCE_DIR}/LICENSE" DESTINATION "${MPP_INSTALL_RESOURCES}/licenses"
+  RENAME nativefiledialog.txt COMPONENT Runtime)
+install(FILES "${eigen_SOURCE_DIR}/COPYING.MPL2" DESTINATION "${MPP_INSTALL_RESOURCES}/licenses"
+  RENAME Eigen-MPL2.txt COMPONENT Runtime)
+install(FILES "${boost_math_SOURCE_DIR}/LICENSE" DESTINATION "${MPP_INSTALL_RESOURCES}/licenses"
+  RENAME Boost.txt COMPONENT Runtime)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/clay.h" DESTINATION "${MPP_INSTALL_RESOURCES}/licenses"
+  RENAME clay.h COMPONENT Runtime)
+
 # Copy assets next to the binary on every build; POST_BUILD alone misses
 # asset-only changes when the executable itself is already up to date.
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets)
+  if(MPLUSPLUS_PORTABLE AND APPLE)
+    set(MPP_BUILD_RESOURCES "$<TARGET_BUNDLE_CONTENT_DIR:mplusplus>/Resources")
+  else()
+    set(MPP_BUILD_RESOURCES "$<TARGET_FILE_DIR:mplusplus>")
+  endif()
   add_custom_target(mplusplus_copy_assets
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-      ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:mplusplus>/assets)
+      ${CMAKE_CURRENT_SOURCE_DIR}/assets "${MPP_BUILD_RESOURCES}/assets")
   add_dependencies(mplusplus mplusplus_copy_assets)
 endif()
 

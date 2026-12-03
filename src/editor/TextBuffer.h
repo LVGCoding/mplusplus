@@ -87,6 +87,11 @@ public:
     }
 
 protected:
+    // Font/measurement changes invalidate the pixel column retained by Up/Down.
+    void ResetVerticalGoal() {
+        goalX_.reset();
+    }
+
     // Called after edits, undo, redo and Reset(), even if Reset() leaves the text unchanged.
     virtual void TextChanged() {}
 

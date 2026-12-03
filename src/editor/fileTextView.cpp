@@ -10,8 +10,6 @@
 #include <algorithm>
 #include <cmath>
 
-using editor_style::FONT_SIZE;
-using editor_style::LINE_HEIGHT;
 using editor_style::PADDING;
 
 namespace {
@@ -24,24 +22,26 @@ constexpr Color SELECTION_COLOR = {65, 105, 168, 80};
 float TextWidth(const std::string& text,
                 std::size_t start,
                 std::size_t end,
-                Font font) {
+                Font font,
+                uint16_t fontSize) {
     Clay_StringSlice slice = {.length = static_cast<int32_t>(end - start),
                               .chars = text.c_str() + start,
                               .baseChars = text.c_str()};
-    Clay_TextElementConfig config = {.fontId = FONT_BODY, .fontSize = FONT_SIZE};
+    Clay_TextElementConfig config = {.fontId = FONT_BODY, .fontSize = fontSize};
     return ClayRaylibMeasureText(slice, &config, &font).width;
 }
 
-// Top-left screen position of the character at byte offset `position`.
-Vector2 PositionOf(const std::string& text,
-                   std::size_t position,
+// Top-left screen position of the file's cursor.
+Vector2 PositionOf(const FileText& file,
                    const EditorView& view) {
-    position = std::min(position, text.size());
+    const auto& text = file.text;
+    const auto position = std::min(file.cursorPos, text.size());
     const auto newline = position == 0 ? std::string::npos : text.rfind('\n', position - 1);
     const auto lineStart = newline == std::string::npos ? 0 : newline + 1;
     const auto row = std::count(text.begin(), text.begin() + position, '\n');
-    return {view.content.x + PADDING + TextWidth(text, lineStart, position, view.fonts[FONT_BODY]),
-            view.content.y + PADDING + row * LINE_HEIGHT};
+    return {view.content.x + PADDING +
+                TextWidth(text, lineStart, position, view.fonts[FONT_BODY], file.EditorFontSize()),
+            view.content.y + PADDING + row * file.EditorLineHeight()};
 }
 }  // namespace
 
@@ -55,8 +55,8 @@ void FileText::LayoutContent() const {
     CLAY_TEXT(clayText,
               {.textColor = TEXT_COLOR,
                .fontId = FONT_BODY,
-               .fontSize = FONT_SIZE,
-               .lineHeight = LINE_HEIGHT,
+               .fontSize = EditorFontSize(),
+               .lineHeight = EditorLineHeight(),
                .wrapMode = CLAY_TEXT_WRAP_NEWLINES});
 }
 
@@ -89,17 +89,18 @@ void FileText::DrawSelection(const EditorView& view) const {
         const auto lineEnd = newline == std::string::npos ? text.size() : newline;
         const auto from = std::max(start, lineStart);
         const auto to = std::min(end, lineEnd);
-        const float y = view.content.y + PADDING + row * LINE_HEIGHT;
-        if (from <= to && y + LINE_HEIGHT > view.viewport.y &&
+        const float y = view.content.y + PADDING + row * EditorLineHeight();
+        if (from <= to && y + EditorLineHeight() > view.viewport.y &&
             y < view.viewport.y + view.viewport.height) {
-            const float x = view.content.x + PADDING + TextWidth(text, lineStart, from, font);
-            float width = TextWidth(text, from, to, font);
+            const float x = view.content.x + PADDING +
+                            TextWidth(text, lineStart, from, font, EditorFontSize());
+            float width = TextWidth(text, from, to, font, EditorFontSize());
             // Give a selected newline (including blank lines) a visible highlight.
             if (newline != std::string::npos && end > newline) {
-                width += FONT_SIZE / 2.0f;
+                width += EditorFontSize() / 2.0f;
             }
             if (width > 0) {
-                DrawRectangleRec({x, y, width, float(LINE_HEIGHT)}, SELECTION_COLOR);
+                DrawRectangleRec({x, y, width, float(EditorLineHeight())}, SELECTION_COLOR);
             }
         }
         if (newline == std::string::npos) {
@@ -115,18 +116,26 @@ void FileText::DrawCursor(const EditorView& view) const {
     if (!view.cursorVisible) {
         return;
     }
-    const Vector2 cursor = PositionOf(text, cursorPos, view);
+    const Vector2 cursor = PositionOf(*this, view);
     BeginEditorClip(view);
-    DrawRectangleRec({cursor.x, cursor.y, CURSOR_WIDTH, float(LINE_HEIGHT)}, CURSOR_COLOR);
+    DrawRectangleRec({cursor.x, cursor.y, CURSOR_WIDTH, float(EditorLineHeight())}, CURSOR_COLOR);
     EndScissorMode();
 }
 
 std::optional<Rectangle> FileText::CursorBounds(const EditorView& view) const {
-    const Vector2 cursor = PositionOf(text, cursorPos, view);
-    return Rectangle{cursor.x, cursor.y, CURSOR_WIDTH, float(LINE_HEIGHT)};
+    const Vector2 cursor = PositionOf(*this, view);
+    return Rectangle{cursor.x, cursor.y, CURSOR_WIDTH, float(EditorLineHeight())};
 }
 
 // Input 
+
+bool FileText::ZoomText(int direction) {
+    if (!Tab::ZoomText(direction)) {
+        return false;
+    }
+    ResetVerticalGoal();
+    return true;
+}
 
 bool FileText::HandleInput(const EditorView& view) {
     const auto previousCursor = cursorPos;
@@ -134,8 +143,8 @@ bool FileText::HandleInput(const EditorView& view) {
 
     const bool clicked = HandleMouse(view);
     const Font font = view.fonts[FONT_BODY];
-    const LineMeasure measure = [font](std::string_view piece) {
-        return TextWidth(std::string(piece), 0, piece.size(), font);
+    const LineMeasure measure = [font, size = EditorFontSize()](std::string_view piece) {
+        return TextWidth(std::string(piece), 0, piece.size(), font, size);
     };
     const bool changed = HandleKeyboard(&measure);
     return clicked || changed || previousCursor != cursorPos || previousAnchor != selectionStart;
@@ -162,7 +171,7 @@ bool FileText::HandleMouse(const EditorView& view) {
 
     // Find the line under the mouse, then the character boundary nearest to it.
     const int row = std::max(
-        0, static_cast<int>(std::floor((mouse.y - view.content.y - PADDING) / LINE_HEIGHT)));
+        0, static_cast<int>(std::floor((mouse.y - view.content.y - PADDING) / EditorLineHeight())));
     std::size_t start = 0;
     for (int i = 0; i < row && start < text.size(); ++i) {
         const auto newline = text.find('\n', start);
@@ -178,7 +187,7 @@ bool FileText::HandleMouse(const EditorView& view) {
         int bytes = 0;
         GetCodepointNext(text.c_str() + position, &bytes);
         const auto next = std::min(position + std::max(bytes, 1), end);
-        const float width = TextWidth(text, position, next, font);
+        const float width = TextWidth(text, position, next, font, EditorFontSize());
         if (targetX < x + width / 2) {
             break;
         }

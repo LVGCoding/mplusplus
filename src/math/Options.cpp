@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <locale>
+#include <sstream>
 
 namespace options {
 namespace {
@@ -90,9 +92,16 @@ bool ParseNumber(std::string_view text,
     if (!text.empty() && text.front() == '+') {
         text.remove_prefix(1);
     }
+    if (text.find_first_not_of("0123456789eE+-.") != std::string_view::npos) {
+        return false;
+    }
     double parsed = 0;
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
-    if (text.empty() || result.ec != std::errc() || result.ptr != text.data() + text.size() ||
+    // Floating-point from_chars is only available on macOS 26+. Keep option
+    // parsing independent of the user's locale and usable on older systems.
+    std::istringstream input{std::string(text)};
+    input.imbue(std::locale::classic());
+    input >> std::noskipws >> parsed;
+    if (text.empty() || !input || input.peek() != std::char_traits<char>::eof() ||
         !std::isfinite(parsed)) {
         return false;
     }

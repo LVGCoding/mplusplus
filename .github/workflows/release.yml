@@ -1,0 +1,157 @@
+name: Release
+run-name: Release ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Release title
+        required: true
+        type: string
+      tag:
+        description: Tag to create (for example v0.1.0)
+        required: true
+        type: string
+      description:
+        description: Release notes (Markdown)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: "4"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.inputs.outputs.sha }}
+      version: ${{ steps.inputs.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release and packaging helpers
+        run: python3 -m unittest discover -s packaging -p 'test_*.py'
+      - name: Validate release inputs and selected commit
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TITLE: ${{ inputs.title }}
+          RELEASE_DESCRIPTION: ${{ inputs.description }}
+        run: python3 packaging/release.py validate
+
+  windows:
+    needs: validate
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+      - name: Build statically linked Windows editor
+        run: |
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMPLUSPLUS_PORTABLE=ON -DMPLUSPLUS_BUILD_TESTS=OFF
+          cmake --build build/release
+          cmake --install build/release --prefix build/stage --component Runtime
+      - name: Create and smoke-test the single portable EXE
+        run: |
+          export CXX="$(cygpath -w /ucrt64/bin/g++.exe)"
+          python packaging/package.py windows --stage build/stage --output dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: dist/M++-windows-x86_64.exe
+          if-no-files-found: error
+
+  macos:
+    needs: validate
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - name: Build universal macOS app (Apple Silicon and Intel)
+        env:
+          BUNDLE_VERSION: ${{ needs.validate.outputs.version }}
+          BUNDLE_BUILD: ${{ github.run_number }}
+        run: |
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release \
+            -DMPLUSPLUS_PORTABLE=ON -DMPLUSPLUS_BUILD_TESTS=OFF \
+            '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DMPP_RELEASE_VERSION="$BUNDLE_VERSION" -DMPP_RELEASE_BUILD="$BUNDLE_BUILD"
+          cmake --build build/release
+          cmake --install build/release --prefix build/stage --component Runtime
+      - name: Package, ad-hoc sign, and smoke-test the app
+        run: python3 packaging/package.py macos --stage build/stage --output dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: dist/M++-macOS-universal.zip
+          if-no-files-found: error
+
+  source:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - name: Archive the exact release source
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=mplusplus-source/ --output=dist/M++-source.zip HEAD
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-source
+          path: dist/M++-source.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [validate, windows, macos, source]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Publish release with all assets and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TITLE: ${{ inputs.title }}
+          RELEASE_DESCRIPTION: ${{ inputs.description }}
+          RELEASE_SHA: ${{ needs.validate.outputs.sha }}
+        run: python3 packaging/release.py publish

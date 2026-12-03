@@ -10,7 +10,9 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -18,13 +20,56 @@
 namespace {
 using Kind = run::OutputLine::Kind;
 
+class ScopedEnvironment {
+public:
+    ScopedEnvironment(std::string name, const std::string& value) : name_(std::move(name)) {
+        if (const char* previous = std::getenv(name_.c_str())) previous_ = previous;
+        Set(value.c_str());
+    }
+    ~ScopedEnvironment() { Set(previous_ ? previous_->c_str() : nullptr); }
+private:
+    std::string name_;
+    std::optional<std::string> previous_;
+    void Set(const char* value) {
+#ifdef _WIN32
+        _putenv_s(name_.c_str(), value ? value : "");
+#else
+        if (value) setenv(name_.c_str(), value, 1);
+        else unsetenv(name_.c_str());
+#endif
+    }
+};
+
+std::filesystem::path ResolveCompiler(const std::string& compiler) {
+    const std::filesystem::path direct(std::u8string(compiler.begin(), compiler.end()));
+    if (direct.is_absolute()) return direct;
+    const char* path = std::getenv("PATH");
+    std::istringstream paths(path ? path : "");
+    std::string directory;
+#ifdef _WIN32
+    constexpr char separator = ';';
+#else
+    constexpr char separator = ':';
+#endif
+    while (std::getline(paths, directory, separator)) {
+        auto candidate = std::filesystem::path(directory) / direct;
+#ifdef _WIN32
+        if (!candidate.has_extension()) candidate += ".exe";
+#endif
+        if (std::filesystem::is_regular_file(candidate)) return std::filesystem::absolute(candidate);
+    }
+    return {};
+}
+
 // Points the cache at an empty folder while it exists, so the precompiled
 // header is really built.
 class FreshCache {
 public:
     FreshCache() {
-        dir_ = std::filesystem::temp_directory_path() / "mplusplus-test-cache";
-        std::filesystem::remove_all(dir_);
+        dir_ = std::filesystem::temp_directory_path() /
+               ("mplusplus-test-cache-" + std::to_string(
+                   std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(dir_);
         if (const char* old = std::getenv(name)) {
             old_ = old;
         }
@@ -35,6 +80,8 @@ public:
         std::error_code error;
         std::filesystem::remove_all(dir_, error);
     }
+
+    const std::filesystem::path& Dir() const { return dir_; }
 
 private:
 #ifdef _WIN32
@@ -89,7 +136,186 @@ protected:
         return false;
     }
 };
+
+// A tiny private runtime reproduces PCH invalidation without modifying the
+// real headers or spending seconds precompiling Eigen and Boost in each test.
+class RuntimeCacheTest : public RunJobTest {
+protected:
+    FreshCache cache_;
+    std::filesystem::path include_;
+    std::optional<std::string> oldInclude_;
+    bool changedEnvironment_ = false;
+    const std::string program_ =
+        "#include <mpp/mpp.hpp>\n#include <cstdio>\n"
+        "int main() { std::printf(\"%d\\n\", mathValue()); }\n";
+
+    static void SetInclude(const char* value) {
+#ifdef _WIN32
+        _putenv_s("MPP_RUNTIME_INCLUDE_DIR", value);
+#else
+        setenv("MPP_RUNTIME_INCLUDE_DIR", value, 1);
+#endif
+    }
+
+    void SetUp() override {
+        RunJobTest::SetUp();
+        if (IsSkipped()) {
+            return;
+        }
+        include_ = cache_.Dir() / "include";
+        std::filesystem::create_directories(include_ / "mpp" / "detail");
+        Write(include_ / "mpp" / "mpp.hpp", "#pragma once\n#include \"detail/value.hpp\"\n");
+        Write(include_ / "mpp" / "detail" / "value.hpp",
+              "#pragma once\ninline int mathValue() { return 7; }\n");
+        if (const char* old = std::getenv("MPP_RUNTIME_INCLUDE_DIR")) {
+            oldInclude_ = old;
+        }
+        SetInclude(include_.string().c_str());
+        changedEnvironment_ = true;
+    }
+
+    void TearDown() override {
+        if (changedEnvironment_) {
+            SetInclude(oldInclude_ ? oldInclude_->c_str() : "");
+        }
+    }
+
+    static void Write(const std::filesystem::path& path, const std::string& text) {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(file);
+        file << text;
+        ASSERT_TRUE(file);
+    }
+
+    std::vector<run::OutputLine> RunProgram(const std::string& suffix = {}) {
+        run::Job job;
+        job.Start(program_ + suffix);
+        job.Wait();
+        return job.TakeOutput();
+    }
+};
 }  // namespace
+
+TEST_F(RuntimeCacheTest, TimestampOnlyChangesInvalidateThePchAndProgramCaches) {
+    std::string error;
+    const auto before = run::FindToolchain(error);
+    ASSERT_TRUE(before) << error;
+    EXPECT_EQ(Lines(RunProgram(), Kind::Output), std::vector<std::string>{"7"});
+    ASSERT_TRUE(std::filesystem::exists(before->PchFile()));
+    const auto header = include_ / "mpp" / "mpp.hpp";
+    std::filesystem::last_write_time(
+        header, std::filesystem::last_write_time(header) + std::chrono::seconds(2));
+    const auto after = run::FindToolchain(error);
+    ASSERT_TRUE(after) << error;
+    EXPECT_NE(before->PchFile(), after->PchFile());
+    const auto output = RunProgram();
+    EXPECT_EQ(Lines(output, Kind::Output), std::vector<std::string>{"7"});
+    EXPECT_FALSE(Contains(output, Kind::Info, "Compiled in advance"));
+    EXPECT_FALSE(Contains(output, Kind::Error, "Internal error"));
+    EXPECT_TRUE(std::filesystem::exists(after->PchFile()));
+}
+
+TEST_F(RuntimeCacheTest, ChangedNestedHeadersRebuildAnUnchangedProgram) {
+    EXPECT_EQ(Lines(RunProgram(), Kind::Output), std::vector<std::string>{"7"});
+    const auto header = include_ / "mpp" / "detail" / "value.hpp";
+    const auto time = std::filesystem::last_write_time(header);
+    Write(header, "#pragma once\ninline int mathValue() { return 9; }\n");
+    // Content changes still invalidate the cache if size and timestamp match.
+    std::filesystem::last_write_time(header, time);
+    const auto output = RunProgram();
+    EXPECT_EQ(Lines(output, Kind::Output), std::vector<std::string>{"9"});
+    EXPECT_FALSE(Contains(output, Kind::Error, "Internal error"));
+}
+
+TEST_F(RuntimeCacheTest, ThirdPartyHeaderTimestampsInvalidateThePch) {
+    std::filesystem::create_directories(include_ / "Eigen");
+    const auto header = include_ / "Eigen" / "Core";
+    Write(header, "// third-party header\n");
+    std::string error;
+    const auto before = run::FindToolchain(error);
+    ASSERT_TRUE(before) << error;
+    std::filesystem::last_write_time(
+        header, std::filesystem::last_write_time(header) + std::chrono::seconds(2));
+    const auto after = run::FindToolchain(error);
+    ASSERT_TRUE(after) << error;
+    EXPECT_NE(before->PchFile(), after->PchFile());
+}
+
+TEST_F(RuntimeCacheTest, RejectedPchIsDiscardedAndTheProgramRunsWithoutIt) {
+    std::string error;
+    const auto toolchain = run::FindToolchain(error);
+    ASSERT_TRUE(toolchain) << error;
+    if (!toolchain->isClang) {
+        GTEST_SKIP() << "Clang explicitly rejects invalid PCH files; GCC falls back itself.";
+    }
+    EXPECT_EQ(Lines(RunProgram(), Kind::Output), std::vector<std::string>{"7"});
+    ASSERT_TRUE(std::filesystem::exists(toolchain->PchFile()));
+    Write(toolchain->PchFile(), "invalid precompiled header\n");
+    const auto output = RunProgram("// force a fresh program compile\n");
+    EXPECT_EQ(Lines(output, Kind::Output), std::vector<std::string>{"7"});
+    EXPECT_FALSE(Contains(output, Kind::Error, "Internal error"));
+    EXPECT_FALSE(std::filesystem::exists(toolchain->PchFile()));
+    EXPECT_EQ(Lines(RunProgram("// rebuild the PCH\n"), Kind::Output),
+              std::vector<std::string>{"7"});
+    EXPECT_TRUE(std::filesystem::exists(toolchain->PchFile()));
+}
+
+TEST_F(RuntimeCacheTest, SelectedCompilerIsValidatedRememberedAndUsed) {
+    const ScopedEnvironment config("XDG_CONFIG_HOME", (cache_.Dir() / "config").string());
+    std::string error;
+    const auto detected = run::FindToolchain(error);
+    ASSERT_TRUE(detected) << error;
+    const auto compiler = ResolveCompiler(detected->compiler);
+    ASSERT_FALSE(compiler.empty());
+    const ScopedEnvironment clearOverride("CXX", "");
+    ASSERT_TRUE(run::SaveCompiler(compiler, error)) << error;
+    const auto selected = run::FindToolchain(error);
+    ASSERT_TRUE(selected) << error;
+    EXPECT_EQ(std::filesystem::path(std::u8string(selected->compiler.begin(), selected->compiler.end())),
+              compiler);
+    EXPECT_FALSE(run::SaveCompiler(cache_.Dir() / "missing-compiler", error));
+    EXPECT_FALSE(error.empty());
+    const auto stillSelected = run::FindToolchain(error);
+    ASSERT_TRUE(stillSelected) << error;
+    EXPECT_EQ(stillSelected->compiler, selected->compiler);
+    const auto explicitPath = (compiler.parent_path() / "." / compiler.filename()).u8string();
+    const std::string explicitCompiler(explicitPath.begin(), explicitPath.end());
+    const ScopedEnvironment override("CXX", explicitCompiler);
+    const auto overridden = run::FindToolchain(error);
+    ASSERT_TRUE(overridden) << error;
+    EXPECT_EQ(overridden->compiler, explicitCompiler);
+}
+
+#ifndef _WIN32
+TEST_F(RuntimeCacheTest, MissingCompilerRequestsSetupOnlyOnce) {
+    const ScopedEnvironment config("XDG_CONFIG_HOME", (cache_.Dir() / "config").string());
+    const ScopedEnvironment compiler("CXX", "/no/such/compiler");
+    const ScopedEnvironment search("PATH", (cache_.Dir() / "empty-path").string());
+    run::Job job;
+    job.Start(program_);
+    job.Wait();
+    EXPECT_TRUE(job.TakeCompilerSetupRequest());
+    EXPECT_FALSE(job.TakeCompilerSetupRequest());
+    EXPECT_FALSE(Contains(job.TakeOutput(), Kind::Error, "Internal error"));
+    std::string error;
+    run::ToolchainProblem problem;
+    EXPECT_FALSE(run::FindToolchain(error, &problem));
+    EXPECT_EQ(problem, run::ToolchainProblem::MissingCompiler);
+}
+
+TEST_F(RuntimeCacheTest, CompilerSelectionChecksMoreThanItsVersion) {
+    const ScopedEnvironment config("XDG_CONFIG_HOME", (cache_.Dir() / "config").string());
+    const auto compiler = cache_.Dir() / "incomplete-clang++";
+    Write(compiler, "#!/bin/sh\nif [ \"$1\" = --version ]; then\n"
+                    "printf 'clang version test\\n'\nexit 0\nfi\nexit 1\n");
+    std::filesystem::permissions(compiler, std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::add);
+    std::string error;
+    EXPECT_FALSE(run::SaveCompiler(compiler, error));
+    EXPECT_NE(error.find("C++20"), std::string::npos);
+    EXPECT_FALSE(std::filesystem::exists(cache_.Dir() / "config/mplusplus/compiler.txt"));
+}
+#endif
 
 TEST_F(RunJobTest, PrintsTheProgramsOutput) {
     const auto output = RunMain(R"(mpp::print("x = ", 0.1 + 0.2); mpp::print(true, " ", std::int64_t{42});)");

@@ -1,6 +1,9 @@
 #include "clay.h"
 #include "defer.h"
 #include "editor/editor.h"
+#include "platform/AppPaths.h"
+#include "run/Driver.h"
+#include "run/Toolchain.h"
 #include "raylib.h"
 #include "ui/clay_renderer_raylib.h"
 #include "ui/font.h"
@@ -15,8 +18,42 @@ static void HandleClayError(Clay_ErrorData error) {
     std::fprintf(stderr, "Clay Error: %.*s\n", error.errorText.length, error.errorText.chars);
 }
 
+// Release CI runs this from an unrelated directory, without opening a window.
+static int CheckPortablePackage() {
+    const auto resources = app_paths::ResourceDir();
+    for (const auto* relative : {"assets/font/LiberationSans-Regular.ttf",
+                                "assets/font/LiberationSans-Bold.ttf",
+                                "assets/font/NotoSansMath-Regular.ttf", "assets/doc/help.mpp",
+                                "runtime/include/mpp/mpp.hpp", "runtime/include/Eigen/Core",
+                                "runtime/include/boost/math/distributions/normal.hpp"}) {
+        if (!std::filesystem::is_regular_file(resources / relative)) {
+            std::fprintf(stderr, "Missing packaged resource: %s\n", relative);
+            return 1;
+        }
+    }
+    run::Job job;
+    job.Start(R"(#include <mpp/mpp.hpp>
+        int main() { return mpp::run([] {
+            Eigen::Matrix2d a{{2, 0}, {0, 4}};
+            boost::math::normal_distribution<double> n(0, 1);
+            mpp::print(a.determinant(), " ", boost::math::cdf(n, 0.0));
+        }); })");
+    job.Wait();
+    bool expectedOutput = false;
+    bool failed = false;
+    for (const auto& line : job.TakeOutput()) {
+        std::fprintf(stderr, "%s\n", line.text.c_str());
+        expectedOutput |= line.kind == run::OutputLine::Kind::Output && line.text == "8 0.5";
+        failed |= line.kind == run::OutputLine::Kind::Error;
+    }
+    return expectedOutput && !failed ? 0 : 1;
+}
+
 int main(int argc,
          char* argv[]) {
+    if (argc > 1 && std::strcmp(argv[1], "--check-package") == 0) {
+        return CheckPortablePackage();
+    }
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT |
                    FLAG_WINDOW_HIGHDPI);
     InitWindow(1280, 720, "M++ Editor");

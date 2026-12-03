@@ -200,6 +200,7 @@ struct FileMpp : FileBase {
     const EditorNode* ActiveStructure() const;
 
     // Rendering and input, in fileMppView.cpp.
+    bool ZoomText(int direction) override;
     bool HandleInput(const EditorView& view) override;
     void LayoutContent() const override;
     std::size_t LineCount() const override;

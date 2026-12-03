@@ -12,7 +12,7 @@ void Layout(Editor& editor);
 bool IsLayoutModalOpen();
 
 // Call before layout. Passes this frame's keyboard/mouse input to the active file.
-// Returns true if its content changed or its cursor/selection moved.
+// Returns true if its content, cursor/selection, or text zoom changed.
 bool HandleActiveFileInput(Editor& editor,
                            Font* fonts);
 

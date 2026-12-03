@@ -6,6 +6,26 @@ See the [project UML diagram](UML.md) for the editor and math-node structure.
 
 ## Usage
 
+With a file open, use **Ctrl + + / -** (**Cmd + + / -** on macOS) to increase or
+decrease the document text size. **Ctrl/Cmd + 0** resets it. The `=` key also
+zooms in without Shift; keypad `+` and `-` work too. Zoom ranges from 50% to 200%
+and is remembered per open tab. Menus, tabs, popups, and terminal text keep their
+normal size. You can also use **View → Zoom In / Zoom Out** in the menu bar.
+
+Use **Ctrl+R** (**Cmd+R** on macOS) to run the active document, just like **Run → Run**.
+
+The editor opens without a compiler. Run automatically checks `CXX`, a previously
+selected compiler, your PATH, and common Windows MinGW locations. If none is
+found, a setup dialog offers **Choose compiler**, **Retry**, and **Installation
+help**. Choosing a compiler checks that it can compile and link C++20, remembers
+the path, and retries Run. No compiler is downloaded automatically.
+
+On macOS, install Apple's Command Line Tools with `xcode-select --install`.
+On Windows, install [w64devkit](https://github.com/skeeto/w64devkit/releases) or
+MinGW-w64 and select `bin/g++.exe`. On Linux, install `g++` or `clang++` with your
+package manager. The selected compiler is saved under your user configuration
+directory (`Application Support/mplusplus` on macOS, `%APPDATA%/mplusplus` on
+Windows, or `$XDG_CONFIG_HOME/mplusplus` / `~/.config/mplusplus` on Linux).
 
 ### Flags
 - ```--debug | --d``` = Run the program in debug mode.
@@ -14,7 +34,40 @@ See the [project UML diagram](UML.md) for the editor and math-node structure.
 
 - [raylib](https://www.raylib.com/) 5.5 (CMake downloads and builds it automatically)
 - [clay](https://github.com/nicbarker/clay) 0.14 (vendored in `src/lib/clay.h`)
-- [Native File Dialog - Extended](https://github.com/btzy/nativefiledialog-extended) 1.4.1
+- [Native File Dialog - Extended](https://github.com/btzy/nativefiledialog-extended) 1.2.1
+
+## Releases
+
+After committing and pushing the workflow, open **Actions → Release → Run
+workflow**. Select the branch to release and enter its **title**, **tag**
+(for example `v0.1.0`), and Markdown **description**. The workflow builds and checks
+both platforms before publishing a new GitHub release. A tag already pointing
+elsewhere or an existing release fails validation instead of being overwritten.
+
+Release assets:
+
+- `M++-windows-x86_64.exe`: one self-extracting executable for Windows 10/11 x64.
+  It stores the editor and resources in a versioned folder under
+  `%LOCALAPPDATA%/mplusplus/portable`; no installer or administrator access is needed.
+- `M++-macOS-universal.zip`: one `M++.app` for Apple Silicon and Intel, macOS 14+.
+  Fonts, help, runtime headers, and licenses are inside the app bundle.
+- `M++-source.zip`: the repository source at the exact commit used for the binaries.
+- `SHA256SUMS.txt`: checksums for all three downloads.
+
+Editor libraries and the Windows C++ runtime are statically linked. A separately
+installed C++ compiler is needed only for Run, with the setup flow described
+above. The macOS app is ad-hoc signed; Developer ID signing and notarization are
+not configured. The workflow uses only `GITHUB_TOKEN`, with write permission
+limited to the final publish job.
+
+To build a portable package locally, configure with `-DMPLUSPLUS_PORTABLE=ON
+-DMPLUSPLUS_BUILD_TESTS=OFF`, build, then run `cmake --install <build> --prefix
+<stage> --component Runtime` and `python3 packaging/package.py macos --stage
+<stage>` (or `windows` on Windows). macOS packaging requires a universal build:
+`'-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0`.
+Run the release helper checks with `python3 -m unittest discover -s packaging -p 'test_*.py'`.
+Packaging checks dependencies and runs `--check-package` from a temporary
+directory, including an actual Eigen/Boost program, before creating release assets.
 
 ## Building
 

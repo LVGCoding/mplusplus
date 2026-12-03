@@ -77,6 +77,18 @@ TEST(GraphSettings, BadValuesKeepDefaults) {
     EXPECT_EQ(settings, GraphSettings());
 }
 
+TEST(GraphSettings, NumericOptionsUseCompleteFiniteDecimalValues) {
+    double value = 0;
+    ASSERT_TRUE(options::ParseNumber(" \t+1.25e-2\t ", value));
+    EXPECT_DOUBLE_EQ(value, 0.0125);
+    ASSERT_TRUE(options::ParseNumber("-2.5", value));
+    EXPECT_DOUBLE_EQ(value, -2.5);
+    for (const auto* invalid : {"", "+", "nan", "inf", "1x", "1 2", "1,5", "1e9999", "0x1p2"}) {
+        EXPECT_FALSE(options::ParseNumber(invalid, value)) << invalid;
+        EXPECT_DOUBLE_EQ(value, -2.5);
+    }
+}
+
 // --- Parsing ----------------------------------------------------------------------
 
 TEST(GraphParse, LabelsFunctionsAndRanges) {

@@ -45,7 +45,6 @@ inline constexpr Clay_Color TAB_DRAG_PREVIEW_COLOR = {250, 250, 250, 220};
 inline constexpr Clay_Color TAB_DRAG_PREVIEW_BORDER = {120, 120, 120, 220};
 // Height of the draggable bar at the top of the terminal.
 inline constexpr float TERMINAL_RESIZE_HANDLE = 5;
-inline constexpr int GUTTER_MIN_LINES = 20;
 inline constexpr float EDITOR_PADDING = editor_style::PADDING;
 
 // Math popup size. The item list scrolls (mouse wheel / trackpad) once it is

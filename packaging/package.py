@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Create and verify the distributable artifacts; uses only Python's standard library."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parent.parent
+REQUIRED = (
+    "assets/font/LiberationSans-Regular.ttf",
+    "assets/font/LiberationSans-Bold.ttf",
+    "assets/font/NotoSansMath-Regular.ttf",
+    "assets/doc/help.mpp",
+    "runtime/include/mpp/mpp.hpp",
+    "runtime/include/Eigen/Core",
+    "runtime/include/boost/math/distributions/normal.hpp",
+    "licenses/THIRD_PARTY_NOTICES.txt",
+    "licenses/LiberationSans-OFL.txt",
+    "licenses/raylib.txt",
+    "licenses/Boost.txt",
+)
+
+
+def run(*args, **kwargs):
+    return subprocess.run([str(arg) for arg in args], check=True, **kwargs)
+
+
+def check_resources(resources):
+    missing = [name for name in REQUIRED if not (resources / name).is_file()]
+    if missing:
+        raise RuntimeError("Missing packaged resources: " + ", ".join(missing))
+
+
+def check_dependencies(executable, platform):
+    if platform == "macos":
+        lines = run("otool", "-L", executable, capture_output=True, text=True).stdout.splitlines()
+        libraries = [line.strip().split(" (", 1)[0] for line in lines if line.startswith("\t")]
+        unexpected = [lib for lib in libraries if not lib.startswith(("/usr/lib/", "/System/Library/"))]
+    else:
+        output = run("objdump", "-p", executable, capture_output=True, text=True).stdout
+        libraries = re.findall(r"DLL Name:\s*(\S+)", output, re.IGNORECASE)
+        if not libraries:
+            raise RuntimeError("Could not inspect Windows executable imports")
+        system = {
+            "kernel32.dll", "user32.dll", "gdi32.dll", "shell32.dll", "ole32.dll", "oleaut32.dll",
+            "comdlg32.dll", "comctl32.dll", "winmm.dll", "advapi32.dll", "shlwapi.dll", "imm32.dll",
+            "version.dll", "setupapi.dll", "ws2_32.dll", "bcrypt.dll", "ntdll.dll", "msvcrt.dll",
+            "ucrtbase.dll", "dwmapi.dll", "rpcrt4.dll", "propsys.dll", "opengl32.dll", "shcore.dll",
+            "secur32.dll", "combase.dll", "crypt32.dll", "winspool.drv",
+        }
+        unexpected = [lib for lib in libraries if lib.lower() not in system and
+                      not lib.lower().startswith(("api-ms-win-", "ext-ms-win-"))]
+    if unexpected:
+        raise RuntimeError("Non-system dynamic dependencies: " + ", ".join(unexpected))
+
+
+def smoke_check(executable):
+    environment = os.environ.copy()
+    # A build folder override must not hide missing packaged headers.
+    environment.pop("MPP_RUNTIME_INCLUDE_DIR", None)
+    with tempfile.TemporaryDirectory(prefix="mplusplus-package-check-") as temporary:
+        environment["XDG_CACHE_HOME"] = str(Path(temporary) / "cache")
+        environment["XDG_CONFIG_HOME"] = str(Path(temporary) / "config")
+        if sys.platform == "win32":
+            environment["LOCALAPPDATA"] = str(Path(temporary) / "local")
+        run(executable.resolve(), "--check-package", cwd=temporary, env=environment, timeout=180)
+
+
+def windows(stage, output, work):
+    check_resources(stage)
+    check_dependencies(stage / "mplusplus.exe", "windows")
+    work.mkdir(parents=True, exist_ok=True)
+    payload = work / "payload.zip"
+    with zipfile.ZipFile(payload, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for file in sorted(stage.rglob("*")):
+            if file.is_file():
+                archive.write(file, file.relative_to(stage).as_posix())
+    identity = hashlib.sha256(payload.read_bytes()).hexdigest()[:16]
+    launcher_build = work / "launcher"
+    run("cmake", "-S", ROOT / "packaging/windows", "-B", launcher_build, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release", f"-DMPP_PAYLOAD={payload.resolve()}",
+        f"-DMPP_PACKAGE_ID={identity}")
+    run("cmake", "--build", launcher_build, "--config", "Release", "--parallel", "4")
+    executable = launcher_build / "bin/M++.exe"
+    check_dependencies(executable, "windows")
+    target = output / "M++-windows-x86_64.exe"
+    shutil.copy2(executable, target)
+    # Test the actual self-extracting artifact, not just the staged editor.
+    smoke_check(target)
+    return target
+
+
+def macos(stage, output):
+    bundle = stage / "M++.app"
+    executable = bundle / "Contents/MacOS/M++"
+    check_resources(bundle / "Contents/Resources")
+    architectures = set(run("lipo", "-archs", executable,
+                            capture_output=True, text=True).stdout.split())
+    if not {"arm64", "x86_64"}.issubset(architectures):
+        raise RuntimeError("The macOS app must include both arm64 and x86_64")
+    check_dependencies(executable, "macos")
+    run("codesign", "--force", "--deep", "--sign", "-", "--timestamp=none", bundle)
+    run("codesign", "--verify", "--deep", "--strict", bundle)
+    smoke_check(executable)
+    target = output / "M++-macOS-universal.zip"
+    run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", bundle, target)
+    # Verify the distributed archive preserves the app and executable bits.
+    with tempfile.TemporaryDirectory(prefix="mplusplus-unzip-check-") as temporary:
+        run("ditto", "-x", "-k", target.resolve(), temporary)
+        unpacked = Path(temporary) / "M++.app"
+        run("codesign", "--verify", "--deep", "--strict", unpacked)
+        smoke_check(unpacked / "Contents/MacOS/M++")
+    return target
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=("windows", "macos"))
+    parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=Path("dist"))
+    parser.add_argument("--work", type=Path, default=Path("build/package"))
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    if args.platform == "windows":
+        artifact = windows(args.stage.resolve(), args.output.resolve(), args.work.resolve())
+    else:
+        artifact = macos(args.stage.resolve(), args.output.resolve())
+    print(f"Created and checked {artifact}")
+
+
+if __name__ == "__main__":
+    main()

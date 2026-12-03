@@ -48,6 +48,7 @@ struct FileText : FileBase, TextBuffer {
         return TextBuffer::HasSelection();
     }
 
+    bool ZoomText(int direction) override;
     bool HandleInput(const EditorView& view) override;
     void LayoutContent() const override;
     std::size_t LineCount() const override;

@@ -56,7 +56,11 @@ place in the editor.
 - At run time the compiler is `$CXX`, else the first of `c++`, `clang++`, `g++`
   on `PATH`. Flags: `-std=c++20 -O1`.
 - The runtime's precompiled header is built once and cached in
-  `~/.cache/mplusplus/`, keyed by compiler version and runtime contents.
+  `~/.cache/mplusplus/` (on macOS, `~/Library/Caches/mplusplus/`), keyed by
+  compiler version, flags, runtime contents and dependency timestamps. Cached
+  programs use the same runtime identity. Builds preserve unchanged runtime
+  header timestamps; a rejected PCH is discarded and that compile retries
+  without it, so a stale cache cannot block Run.
 - Programs run in a child process on a background thread. Output streams to
   the terminal; Run → Stop kills it, and there is a time limit.
 

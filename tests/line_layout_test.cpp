@@ -40,11 +40,29 @@ protected:
         Clay_SetCurrentContext(previousContext_);
     }
 
-    void LayoutFile(const FileBase& file) {
+    Clay_RenderCommandArray LayoutFile(const FileBase& file) {
         Clay_BeginLayout();
         layout_internal::LayoutWorkspace(&file);
-        Clay_EndLayout(0);
+        auto commands = Clay_EndLayout(0);
         EXPECT_TRUE(errors_.empty());
+        return commands;
+    }
+
+    void ExpectLineNumbers(Clay_RenderCommandArray commands,
+                           std::size_t lineCount) {
+        std::vector<std::string> labels;
+        for (int32_t i = 0; i < commands.length; ++i) {
+            const auto* command = Clay_RenderCommandArray_Get(&commands, i);
+            if (command->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT &&
+                command->boundingBox.x == 10) {
+                const auto& text = command->renderData.text.stringContents;
+                labels.emplace_back(text.chars, text.length);
+            }
+        }
+        ASSERT_EQ(labels.size(), lineCount);
+        for (std::size_t line = 0; line < lineCount; ++line) {
+            EXPECT_EQ(labels[line], std::to_string(line + 1));
+        }
     }
 
     Clay_BoundingBox Row(const FileMpp& file,
@@ -75,6 +93,7 @@ protected:
         auto commands = Clay_EndLayout(0);
         bool foundUndo = false;
         bool foundRedo = false;
+        bool foundPaste = false;
         for (int32_t i = 0; i < commands.length; ++i) {
             const auto* command = Clay_RenderCommandArray_Get(&commands, i);
             if (command->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT) {
@@ -82,10 +101,12 @@ protected:
             }
             const auto& text = command->renderData.text;
             const std::string_view label(text.stringContents.chars, text.stringContents.length);
-            if (label != "Undo" && label != "Redo") {
+            if (label != "Undo" && label != "Redo" && label != "Paste") {
                 continue;
             }
-            const bool enabled = label == "Undo" ? undoEnabled : redoEnabled;
+            const bool enabled = label == "Undo" ? undoEnabled
+                                 : label == "Redo" ? redoEnabled
+                                                   : file != nullptr;
             const auto expected =
                 enabled ? layout_internal::MENU_TEXT : Clay_Color{150, 150, 150, 255};
             EXPECT_FLOAT_EQ(text.textColor.r, expected.r);
@@ -93,12 +114,15 @@ protected:
             EXPECT_FLOAT_EQ(text.textColor.b, expected.b);
             if (label == "Undo") {
                 foundUndo = true;
-            } else {
+            } else if (label == "Redo") {
                 foundRedo = true;
+            } else {
+                foundPaste = true;
             }
         }
         EXPECT_TRUE(foundUndo);
         EXPECT_TRUE(foundRedo);
+        EXPECT_TRUE(foundPaste);
         EXPECT_TRUE(errors_.empty());
     }
 };
@@ -130,7 +154,7 @@ TEST_F(LineLayoutTest,
     file.SetSource("plain\n\\frac{a}{b}\n\\sqrt[3]{x}\n"
                    "\\begin{matrix}a&b\\\\c&d\\end{matrix}\n\\alpha");
     ASSERT_EQ(file.LineCount(), 5u);
-    LayoutFile(file);
+    ExpectLineNumbers(LayoutFile(file), 5);
     for (std::size_t line = 0; line < file.LineCount(); ++line) {
         EXPECT_FLOAT_EQ(Label(line).y, Row(file, line).y);
         EXPECT_FLOAT_EQ(Label(line).x, 10);
@@ -141,10 +165,9 @@ TEST_F(LineLayoutTest,
     }
     EXPECT_GT(Row(file, 1).height, editor_style::LINE_HEIGHT);
     EXPECT_GT(Row(file, 3).height, editor_style::LINE_HEIGHT);
-    EXPECT_FLOAT_EQ(Label(5).y, Row(file, 4).y + Row(file, 4).height);
 
     file.SetSource("\\frac{\\frac{a}{b}}{c}\nnext");
-    LayoutFile(file);
+    ExpectLineNumbers(LayoutFile(file), 2);
     EXPECT_FLOAT_EQ(Label(1).y, Row(file, 0).y + Row(file, 0).height);
     file.SetSource("short\nnext");
     LayoutFile(file);
@@ -163,8 +186,8 @@ TEST_F(LineLayoutTest,
     }
     FileMpp empty;
     EXPECT_EQ(empty.LineCount(), 1u);
-    LayoutFile(empty);
-    EXPECT_FLOAT_EQ(Label(1).y - Label(0).y, editor_style::LINE_HEIGHT);
+    ExpectLineNumbers(LayoutFile(empty), 1);
+    EXPECT_FLOAT_EQ(Label(0).y, Row(empty, 0).y);
 }
 
 TEST_F(LineLayoutTest,
@@ -172,7 +195,7 @@ TEST_F(LineLayoutTest,
     FileText file;
     file.text = "first\n\nthird";
     EXPECT_EQ(file.LineElementId(0), 0u);
-    LayoutFile(file);
+    ExpectLineNumbers(LayoutFile(file), 3);
     EXPECT_TRUE(Clay_GetElementData(CLAY_ID("Gutter")).found);
 }
 
@@ -316,4 +339,190 @@ TEST_F(LineLayoutTest,
     const auto cursor = file.cursorPos;
     EXPECT_FALSE(file.ClickAt(100, 100, nullptr));
     EXPECT_EQ(file.cursorPos, cursor);
+}
+
+TEST_F(LineLayoutTest,
+       ZoomKeepsMathRowsNumbersAndNestedClicksAligned) {
+    FileMpp file;
+    file.SetSource("abcd\n\\frac{abcd}{\\sqrt[xyz]{wxyz}}\n"
+                   "\\begin{matrix}abcd&efgh\\\\ijkl&mnop\\end{matrix}\n");
+    const auto source = file.ContentText();
+    const auto version = file.ContentVersion();
+    const TextMeasure measure = [](std::string_view text, float size) {
+        return text.size() * size * 0.5f;
+    };
+    for (const int direction : {1, -1, 0}) {
+        for (int step = 0; step < 20; ++step) {
+            file.ZoomText(direction);
+        }
+        ExpectLineNumbers(LayoutFile(file), file.LineCount());
+        EXPECT_FLOAT_EQ(Row(file, 0).height, file.EditorLineHeight());
+        for (std::size_t line = 0; line < file.LineCount(); ++line) {
+            EXPECT_FLOAT_EQ(Label(line).y, Row(file, line).y);
+            EXPECT_FLOAT_EQ(Label(line).x, 10);
+        }
+        for (const CursorPath& path : {CursorPath{1, 1, 0, 0, 2},
+                                      CursorPath{1, 1, 1, 1, 0, 0, 2},
+                                      CursorPath{2, 1, 1, 1, 0, 2}}) {
+            SCOPED_TRACE(::testing::PrintToString(path));
+            std::size_t offset = 0;
+            const auto* text = file.CursorText(path, &offset);
+            ASSERT_NE(text, nullptr);
+            const auto caret = text->CaretBox(offset, &measure);
+            ASSERT_TRUE(caret);
+            ASSERT_TRUE(file.ClickAt(caret->x, caret->y + caret->height / 2, &measure));
+            EXPECT_EQ(file.cursorPos, path);
+        }
+    }
+    EXPECT_EQ(file.ContentText(), source);
+    EXPECT_EQ(file.ContentVersion(), version);
+    EXPECT_FALSE(file.modified);
+    EXPECT_FALSE(file.CanUndo());
+}
+
+TEST_F(LineLayoutTest,
+       PlainTextZoomKeepsCursorAndGutterAlignedWithoutScalingPanels) {
+    FileText file;
+    file.text = "abcd\nabcd";
+    file.cursorPos = file.selectionStart = 7;
+    GlyphInfo glyph = {.value = '?', .advanceX = 10};
+    Rectangle glyphRect = {0, 0, 10, 20};
+    Font fonts[FONT_COUNT] = {};
+    fonts[FONT_BODY] = {.baseSize = 20, .glyphCount = 1, .recs = &glyphRect, .glyphs = &glyph};
+    for (const int direction : {1, -1, 0}) {
+        for (int step = 0; step < 20; ++step) {
+            file.ZoomText(direction);
+        }
+        Clay_BeginLayout();
+        CLAY(CLAY_ID("ZoomTestRoot"),
+             {.layout = {.sizing = {CLAY_SIZING_FIXED(800), CLAY_SIZING_FIXED(600)},
+                         .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+            layout_internal::LayoutTitleBar(&file);
+            layout_internal::LayoutWorkspace(&file);
+            layout_internal::LayoutTerminal();
+        }
+        auto commands = Clay_EndLayout(0);
+        const auto editor = Clay_GetElementData(CLAY_ID("Editor")).boundingBox;
+        EditorView view;
+        view.fonts = fonts;
+        view.content = {editor.x, editor.y, editor.width, editor.height};
+        const auto caret = file.CursorBounds(view);
+        ASSERT_TRUE(caret);
+        EXPECT_FLOAT_EQ(caret->x - editor.x, editor_style::PADDING + file.EditorFontSize());
+        EXPECT_FLOAT_EQ(caret->y - editor.y, editor_style::PADDING + file.EditorLineHeight());
+        EXPECT_FLOAT_EQ(caret->height, file.EditorLineHeight());
+        bool foundDocument = false, foundGutter = false, foundTerminal = false, foundTitle = false;
+        for (int32_t i = 0; i < commands.length; ++i) {
+            const auto* command = Clay_RenderCommandArray_Get(&commands, i);
+            if (command->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT) {
+                continue;
+            }
+            const auto& text = command->renderData.text;
+            const std::string_view label(text.stringContents.chars, text.stringContents.length);
+            if (label == "abcd" || label == "1") {
+                EXPECT_EQ(text.fontSize, file.EditorFontSize());
+                foundDocument |= label == "abcd";
+                foundGutter |= label == "1";
+            } else if (label == ">") {
+                EXPECT_EQ(text.fontSize, editor_style::FONT_SIZE);
+                foundTerminal = true;
+            } else if (label == "M") {
+                EXPECT_EQ(text.fontSize, 26);
+                foundTitle = true;
+            }
+        }
+        EXPECT_TRUE(foundDocument);
+        EXPECT_TRUE(foundGutter);
+        EXPECT_TRUE(foundTerminal);
+        EXPECT_TRUE(foundTitle);
+        EXPECT_TRUE(errors_.empty());
+    }
+}
+
+TEST_F(LineLayoutTest,
+       ZoomPreservesSelectionHistoryAndEachFilesSize) {
+    FileText text;
+    FileMpp math;
+    for (FileBase* file : {static_cast<FileBase*>(&text), static_cast<FileBase*>(&math)}) {
+        ASSERT_TRUE(file->PasteText("abcdef"));
+        ASSERT_TRUE(file->Undo());
+        const bool modified = file->modified;
+        const auto selected = file->SelectedText();
+        for (int step = 0; step < 30; ++step) {
+            file->ZoomText(1);
+        }
+        EXPECT_EQ(file->EditorFontSize(), 40);
+        EXPECT_FALSE(file->ZoomText(1));
+        EXPECT_FALSE(file->CanUndo());
+        EXPECT_TRUE(file->CanRedo());
+        EXPECT_EQ(file->modified, modified);
+        EXPECT_EQ(file->SelectedText(), selected);
+        ASSERT_TRUE(file->Redo());
+        for (int step = 0; step < 30; ++step) {
+            file->ZoomText(-1);
+        }
+        EXPECT_EQ(file->EditorFontSize(), 10);
+        EXPECT_FALSE(file->ZoomText(-1));
+        EXPECT_TRUE(file->CanUndo());
+        EXPECT_FALSE(file->CanRedo());
+        EXPECT_TRUE(file->ZoomText(0));
+        EXPECT_EQ(file->EditorFontSize(), editor_style::FONT_SIZE);
+        EXPECT_EQ(file->EditorLineHeight(), editor_style::LINE_HEIGHT);
+    }
+    text.SelectAll();
+    const auto selected = text.SelectedText();
+    ASSERT_TRUE(text.ZoomText(1));
+    EXPECT_EQ(text.SelectedText(), selected);
+    EXPECT_EQ(math.EditorFontSize(), editor_style::FONT_SIZE);
+}
+
+TEST_F(LineLayoutTest,
+       ZoomedFractionCursorUsesTheRenderedFontSize) {
+    FileMpp file;
+    file.SetSource("\\frac{abcd}{efgh}");
+    file.ZoomText(1);  // 22 * 0.85 = 18.7, rendered as 18px
+    file.MoveCursorTo({0, 1, 0, 0, 2});
+    LayoutFile(file);
+    GlyphInfo glyph = {.value = '?', .advanceX = 10};
+    Rectangle glyphRect = {0, 0, 10, 20};
+    Font fonts[FONT_COUNT] = {};
+    fonts[FONT_BODY] = {.baseSize = 20, .glyphCount = 1, .recs = &glyphRect, .glyphs = &glyph};
+    EditorView view;
+    view.fonts = fonts;
+    const auto* text = file.CursorText(file.cursorPos);
+    ASSERT_NE(text, nullptr);
+    const auto bounds = LastLayoutBounds(text->GetClayId());
+    ASSERT_TRUE(bounds);
+    const auto caret = file.CursorBounds(view);
+    ASSERT_TRUE(caret);
+    // The 2px caret is centered on the measured character boundary.
+    EXPECT_FLOAT_EQ(caret->x, std::round(bounds->x + 18.0f - 1.0f));
+}
+
+TEST_F(LineLayoutTest,
+       ZoomInvalidatesThePreviousPixelColumnForVerticalMovement) {
+    FileText text;
+    text.text = "abcd\nabcd\nabcd";
+    text.cursorPos = text.selectionStart = 3;
+    const TextBuffer::LineMeasure normal = [](std::string_view s) { return s.size() * 10.0f; };
+    ASSERT_TRUE(text.PressKey(KEY_DOWN, false, &normal));
+    for (int step = 0; step < 5; ++step) {
+        text.ZoomText(1);
+    }
+    const TextBuffer::LineMeasure zoomed = [](std::string_view s) { return s.size() * 15.0f; };
+    ASSERT_TRUE(text.PressKey(KEY_DOWN, false, &zoomed));
+    EXPECT_EQ(text.cursorPos, 13u);
+
+    FileMpp math;
+    math.SetSource("abcd\nabcd\nabcd");
+    math.MoveCursorTo({0, 0, 3});
+    LayoutFile(math);
+    const TextMeasure measure = [](std::string_view s, float size) { return s.size() * size * 0.5f; };
+    ASSERT_TRUE(math.PressKey(KEY_DOWN, false, &measure));
+    for (int step = 0; step < 5; ++step) {
+        math.ZoomText(1);
+    }
+    LayoutFile(math);
+    ASSERT_TRUE(math.PressKey(KEY_DOWN, false, &measure));
+    EXPECT_EQ(math.cursorPos, (CursorPath{2, 0, 3}));
 }

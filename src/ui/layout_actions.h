@@ -12,8 +12,25 @@
 #include "run/Results.h"
 #include "lang/Compile.h"
 #include "run/Run.h"
+#include "platform/AppPaths.h"
 
 namespace layout_internal {
+inline void ProcessZoomRequests(Editor& editor) {
+    FileBase* file = editor.ActiveFile();
+    if (zoomInRequested) {
+        zoomInRequested = false;
+        if (file) {
+            historyActivity |= file->ZoomText(1);
+        }
+    }
+    if (zoomOutRequested) {
+        zoomOutRequested = false;
+        if (file) {
+            historyActivity |= file->ZoomText(-1);
+        }
+    }
+}
+
 inline void ProcessHistoryRequests(Editor& editor) {
     Tab* file = editor.ActiveTab();
     if (undoRequested) {
@@ -275,6 +292,12 @@ inline void ProcessRunRequest(Editor& editor) {
     }
     if (!runJob.Running()) {
         ShowRunResults(editor);
+        if (runJob.TakeCompilerSetupRequest()) {
+            CloseAllMenus();
+            terminalResizing = false;
+            compilerSetupError.clear();
+            compilerSetupOpen = true;
+        }
     }
     if (terminalJumpRequested != SIZE_MAX) {
         ProcessTerminalJump(editor);
@@ -373,11 +396,7 @@ inline void ProcessDocsRequest(Editor& editor,
         return;
     }
     docsRequested = false;
-    std::filesystem::path path = "assets/doc/help.mpp";
-    std::error_code filesystemError;
-    if (!std::filesystem::exists(path, filesystemError)) {
-        path = std::filesystem::path(GetApplicationDirectory()) / path;
-    }
+    const auto path = app_paths::ResourceDir() / "assets" / "doc" / "help.mpp";
     if (!editor.OpenFile(path, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
     }

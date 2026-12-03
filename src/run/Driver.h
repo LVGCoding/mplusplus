@@ -47,6 +47,9 @@ public:
     // True from Start() until the program has finished and its output is all queued.
     bool Running() const { return running_; }
 
+    // Delivered once to the UI after an attempted Run cannot find a compiler.
+    bool TakeCompilerSetupRequest() { return needsCompiler_.exchange(false); }
+
     // Kill the compiler or program; Running() turns false shortly after.
     void Stop();
 
@@ -64,6 +67,7 @@ private:
     std::thread thread_;
     std::atomic<bool> running_ = false;
     std::atomic<bool> stopRequested_ = false;
+    std::atomic<bool> needsCompiler_ = false;
     std::mutex mutex_;
     std::vector<OutputLine> output_;
     std::vector<std::string> results_;

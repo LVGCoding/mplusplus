@@ -2,6 +2,7 @@
 
 #include "math/BigOpNode.h"
 #include "math/SymbolNode.h"
+#include "platform/AppPaths.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,7 @@
 #include <vector>
 
 void LoadFontTable(Font fonts[]) {
+    const auto fontDir = app_paths::ResourceDir() / "assets" / "font";
     // Rasterize at the display's pixel density; layout sizes stay in logical pixels.
     const float dpi = std::max(1.0f, GetWindowScaleDPI().y);
     const int atlasSize = static_cast<int>(std::ceil(32 * dpi));
@@ -30,9 +32,9 @@ void LoadFontTable(Font fonts[]) {
         codepoints[count++] = codepoint;
     }
     fonts[FONT_BODY] =
-        LoadFontEx("assets/font/LiberationSans-Regular.ttf", atlasSize, codepoints, count);
+        LoadFontEx((fontDir / "LiberationSans-Regular.ttf").string().c_str(), atlasSize, codepoints, count);
     fonts[FONT_BOLD] =
-        LoadFontEx("assets/font/LiberationSans-Bold.ttf", atlasSize, codepoints, count);
+        LoadFontEx((fontDir / "LiberationSans-Bold.ttf").string().c_str(), atlasSize, codepoints, count);
 
     // The math font only draws SymbolNodes and big operators; load just their glyphs.
     static std::vector<int> symbolCodepoints = [] {
@@ -59,7 +61,7 @@ void LoadFontTable(Font fonts[]) {
         }
         return list;
     }();
-    fonts[FONT_MATH] = LoadFontEx("assets/font/NotoSansMath-Regular.ttf", atlasSize,
+    fonts[FONT_MATH] = LoadFontEx((fontDir / "NotoSansMath-Regular.ttf").string().c_str(), atlasSize,
                                   symbolCodepoints.data(), static_cast<int>(symbolCodepoints.size()));
 
     for (int i = 0; i < FONT_COUNT; ++i) {

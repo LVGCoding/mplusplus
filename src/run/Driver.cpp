@@ -156,7 +156,7 @@ Pch PreparePch(const Toolchain& toolchain, const std::atomic<bool>& stop,
     Process::ExitStatus status;
     std::string error;
     const Ending ending = RunCommand(
-        command, {}, std::nullopt, stop,
+        command, toolchain.CompilerEnvironment(), std::nullopt, stop,
         [&](const Process::Line& line) { errors.push_back(line.text); }, status, error);
     if (ending == Ending::NotStarted) {
         emit(Kind::Error, error);
@@ -190,7 +190,8 @@ struct Build {
 Build BuildFor(const Toolchain& toolchain, const std::string& cppSource) {
     // FNV-1a: stays the same between runs.
     std::uint64_t hash = 14695981039346656037ull;
-    for (const std::string* text : {&cppSource, &toolchain.compiler, &toolchain.version}) {
+    const std::string runtime = toolchain.PchHeader().string();
+    for (const std::string* text : {&cppSource, &toolchain.compiler, &toolchain.version, &runtime}) {
         for (const unsigned char c : *text) {
             hash = (hash ^ c) * 1099511628211ull;
         }
@@ -280,9 +281,30 @@ Built BuildProgram(const Toolchain& toolchain, const Build& build, const std::st
     partial += ".exe";
 #endif
     Process::ExitStatus status;
-    const Ending ending = RunCommand(
-        toolchain.CompileCommand(build.source, partial, usePch), {}, std::nullopt, stop,
+    Ending ending = RunCommand(
+        toolchain.CompileCommand(build.source, partial, usePch), toolchain.CompilerEnvironment(),
+        std::nullopt, stop,
         [&](const Process::Line& line) { compilerOutput.push_back(line.text); }, status, error);
+    const bool rejectedPch = usePch && ending == Ending::Finished && !status.Succeeded() &&
+        std::any_of(compilerOutput.begin(), compilerOutput.end(), [](const std::string& line) {
+            return line.find("precompiled header") != std::string::npos ||
+                   line.find("PCH") != std::string::npos ||
+                   line.find("AST file") != std::string::npos;
+        });
+    if (rejectedPch && !stop) {
+        // A dependency may have changed since toolchain discovery, or a
+        // compiler/system update may reject an old cache. Discard it and
+        // retry this program normally; a later compile rebuilds the PCH.
+        {
+            std::lock_guard pchLock(pchMutex);
+            fs::remove(toolchain.PchFile(), fsError);
+        }
+        compilerOutput.clear();
+        ending = RunCommand(
+            toolchain.CompileCommand(build.source, partial, false), toolchain.CompilerEnvironment(),
+            std::nullopt, stop,
+            [&](const Process::Line& line) { compilerOutput.push_back(line.text); }, status, error);
+    }
     if (ending == Ending::NotStarted) {
         return Built::NotStarted;
     }
@@ -313,6 +335,7 @@ void Job::Start(std::string cppSource, Options options) {
         thread_.join();
     }
     stopRequested_ = false;
+    needsCompiler_ = false;
     running_ = true;
     thread_ = std::thread(&Job::Work, this, std::move(cppSource), options);
 }
@@ -363,8 +386,10 @@ void Job::Work(std::string cppSource, Options options) {
     auto finish = [&] { running_ = false; };
 
     std::string error;
-    const auto toolchain = FindToolchain(error);
+    ToolchainProblem problem;
+    const auto toolchain = FindToolchain(error, &problem);
     if (!toolchain) {
+        needsCompiler_ = problem == ToolchainProblem::MissingCompiler;
         Emit(Kind::Error, error);
         return finish();
     }

@@ -2,6 +2,8 @@
 
 #include "ui/EditorView.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -65,6 +67,27 @@ struct Tab {
 
     // --- Rendering and input ------------------------------------------------
 
+    uint16_t EditorFontSize() const {
+        return editorFontSize_;
+    }
+    uint16_t EditorLineHeight() const {
+        return static_cast<uint16_t>(std::lround(
+            float(editor_style::LINE_HEIGHT) * editorFontSize_ / editor_style::FONT_SIZE));
+    }
+
+    // One step is 10% of the default size, limited to 50–200%. Zero resets.
+    // View state only: it does not change the document or its undo history.
+    virtual bool ZoomText(int direction) {
+        const auto size = static_cast<uint16_t>(
+            direction == 0 ? editor_style::FONT_SIZE
+                           : std::clamp(int(editorFontSize_) + (direction > 0 ? 2 : -2), 10, 40));
+        if (size == editorFontSize_) {
+            return false;
+        }
+        editorFontSize_ = size;
+        return true;
+    }
+
     // Handle this frame's keyboard and mouse input. Not called while a popup is
     // open. Set `modified` when the content changes. Returns true if the content
     // changed or the cursor/selection moved.
@@ -91,6 +114,8 @@ struct Tab {
     virtual std::optional<Rectangle> CursorBounds(const EditorView& view) const = 0;
 
 protected:
+    uint16_t editorFontSize_ = editor_style::FONT_SIZE;
+
     // Keep the label alive until Clay finishes rendering the frame.
     mutable std::string tabName_;
 };

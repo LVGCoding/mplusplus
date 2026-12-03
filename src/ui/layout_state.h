@@ -22,7 +22,7 @@ inline bool redoRequested = false;
 inline bool cutRequested = false;
 inline bool copyRequested = false;
 inline bool pasteRequested = false;
-// Edit-menu actions (undo/redo, cut/paste) need a fresh layout before revealing the cursor.
+// Menu actions (undo/redo, cut/paste, zoom) need a fresh layout before revealing the cursor.
 inline bool historyActivity = false;
 inline bool closeRequested = false;
 // Tab index the user clicked to activate or close this frame (if any).
@@ -50,6 +50,10 @@ inline float terminalResizeStartHeight = 0;
 inline bool fileMenuOpen = false;
 inline bool editMenuOpen = false;
 inline bool unsavedChangesOpen = false;
+inline bool compilerSetupOpen = false;
+enum class CompilerSetupAction { NONE, CHOOSE, RETRY, HELP, CANCEL };
+inline CompilerSetupAction compilerSetupAction = CompilerSetupAction::NONE;
+inline std::string compilerSetupError;
 enum class CloseAction { NONE, SAVE, DISCARD, CANCEL };
 inline CloseAction closeAction = CloseAction::NONE;
 inline std::string closeError;
@@ -58,6 +62,11 @@ inline std::string closeError;
 inline bool insertMenuOpen = false;
 // Insert -> Math was clicked this frame; opened in ProcessLayoutActions.
 inline bool insertMathRequested = false;
+
+// View dropdown and its document text zoom actions.
+inline bool viewMenuOpen = false;
+inline bool zoomInRequested = false;
+inline bool zoomOutRequested = false;
 
 // Run dropdown in the menu bar.
 inline bool runMenuOpen = false;
@@ -114,14 +123,15 @@ inline bool tableMenuOpen = false;
 
 // True while any dropdown/popup menu is open (editor mouse input is paused).
 inline bool IsAnyMenuOpen() {
-    return fileMenuOpen || editMenuOpen || insertMenuOpen || runMenuOpen || mathMenuOpen ||
-           graphMenuOpen || tableMenuOpen;
+    return fileMenuOpen || editMenuOpen || insertMenuOpen || viewMenuOpen || runMenuOpen ||
+           mathMenuOpen || graphMenuOpen || tableMenuOpen || compilerSetupOpen;
 }
 
 inline void CloseAllMenus() {
     fileMenuOpen = false;
     editMenuOpen = false;
     insertMenuOpen = false;
+    viewMenuOpen = false;
     runMenuOpen = false;
     mathMenuOpen = false;
     graphMenuOpen = false;
