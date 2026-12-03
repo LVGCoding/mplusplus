@@ -141,6 +141,7 @@ inline const std::vector<MathMenuItem>& MathMenuItems() {
             {"\\prod", MakeMathBigOp(BigOpNode::Kind::PRODUCT)},
             {"\\bigcup", MakeMathBigOp(BigOpNode::Kind::UNION)},
             {"\\bigcap", MakeMathBigOp(BigOpNode::Kind::INTERSECTION)},
+            {"\\int", MakeMathBigOp(BigOpNode::Kind::INTEGRAL)},
             {"\\abs", MakeMathDelim(DelimNode::Kind::ABS)},
             {"\\floor", MakeMathDelim(DelimNode::Kind::FLOOR)},
             {"\\ceil", MakeMathDelim(DelimNode::Kind::CEIL)},

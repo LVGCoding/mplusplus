@@ -145,6 +145,12 @@ std::string DescribeExpr(const lang::Expr& expr) {
             }
             return text + ")";
         }
+        case K::Integral:
+            return "(∫ " + DescribeExpr(*expr.args[0]) + " " + DescribeExpr(*expr.args[1]) + " " +
+                   DescribeExpr(*expr.args[2]) + " d" + expr.var + ")";
+        case K::Derivative:
+            return "(d" + expr.text + "/d" + expr.var + " " + DescribeExpr(*expr.args[0]) +
+                   " at " + DescribeExpr(*expr.args[1]) + ")";
         case K::Compare: {
             std::string text = "(cmp " + DescribeExpr(*expr.args[0]);
             for (std::size_t i = 0; i < expr.ops.size(); ++i) {
@@ -515,6 +521,55 @@ TEST(Check, VectorsAndMatrices) {
               "Vectors and matrices hold real numbers: write ℝ^… .");
     EXPECT_EQ(FirstError("x := 2\nprint(x_{1})"), "x is a single value (ℤ), so it has no entries.");
     EXPECT_EQ(FirstError("print(I_{3} + 0_{3 \\times 3}, 1_{2})"), "");
+}
+
+TEST(Parse, Calculus) {
+    // The body of an integral reaches as far as its dx.
+    EXPECT_EQ(ParseExpression("\\int_{0}^{1} x^{2} + 1 dx"), "(print (∫ 0 1 (+ (^ x 2) 1) dx))");
+    EXPECT_EQ(ParseExpression("\\int_{0}^{1} x dx \\cdot 2 + 1"),
+              "(print (+ (⋅ (∫ 0 1 x dx) 2) 1))");
+    EXPECT_EQ(ParseExpression("\\int_{a}^{b} dx"), "(print (∫ a b 1 dx))");
+    EXPECT_EQ(ParseExpression("\\int_{0}^{\\pi} sin(\\theta) d\\theta"),
+              "(print (∫ 0 π (sin θ) dθ))");
+    EXPECT_EQ(ParseExpression("\\int_{0}^{1}\\int_{0}^{1} x \\cdot y dy dx"),
+              "(print (∫ 0 1 (∫ 0 1 (⋅ x y) dy) dx))");
+    EXPECT_EQ(ParseExpression("\\int_{0}^{1} x"),
+              "error: Expected d and the variable at the end of the integral, as in dx, but found "
+              "')'.");
+    EXPECT_EQ(ParseExpression("\\int_{0}^{} x dx"),
+              "error: An integral is worked out numerically, so it needs both limits: from a "
+              "(below) to b (above).");
+    // A derivative's body is the term after it, as for Σ.
+    EXPECT_EQ(ParseExpression("\\frac{d}{dx} x^{2} + 1"), "(print (+ (d1/dx (^ x 2) at x) 1))");
+    EXPECT_EQ(ParseExpression("\\frac{d^{2}}{dt^{2}} t^{3}"), "(print (d2/dt (^ t 3) at t))");
+    EXPECT_EQ(ParseExpression("\\frac{d}{d\\theta} sin(\\theta)"),
+              "(print (d1/dθ (sin θ) at θ))");
+    EXPECT_EQ(ParseExpression("f'(2) + f''(x)"),
+              "(print (+ (d1/d′ (f ′) at 2) (d2/d′ (f ′) at x)))");
+    EXPECT_EQ(ParseExpression("\\frac{d^{3}}{dx^{3}} x"),
+              "error: Only first and second derivatives can be worked out: d/dx and d²/dx².");
+    EXPECT_EQ(ParseExpression("\\frac{d^{2}}{dx} x"),
+              "error: The orders above and below don't match: write d²/dx² for a second "
+              "derivative.");
+    EXPECT_EQ(ParseExpression("x'"), "error: ′ makes the derivative of a function, as in f′(x).");
+    // Other fractions are fractions.
+    EXPECT_EQ(ParseExpression("\\frac{d}{2}"), "(print (frac d 2))");
+}
+
+TEST(Check, Calculus) {
+    EXPECT_EQ(FirstError("x := 2\nf(t) := t^{2}\nprint(\\frac{d}{dx} x^{2}, f'(x), "
+                         "\\int_{0}^{x} f(s) ds, \\int_{0}^{\\infty} e^{-s} ds, sin'(0))"),
+              "");
+    EXPECT_EQ(FirstError("print(\\frac{d}{dx} x^{2})"),
+              "d/dx is the slope at the value x has here, but x isn't defined. Define it first, "
+              "or use a function: f′(2).");
+    EXPECT_EQ(FirstError("print(\\int_{0}^{1} \"a\" dx)"),
+              "∫ needs a function that gives a number, but this is in Σ*.");
+    EXPECT_EQ(FirstError("print(\\int_{0}^{\\hat{i}} x dx)"),
+              "An integral's limits must be real numbers, but this is in ℂ.");
+    EXPECT_EQ(FirstError("print(g'(1))"), "There's no function called g.");
+    EXPECT_EQ(FirstError("z := \\hat{i}\nprint(\\frac{d}{dz} z)"),
+              "A derivative is taken at a real number, but z is in ℂ.");
 }
 
 TEST(Check, ComplexNumbers) {

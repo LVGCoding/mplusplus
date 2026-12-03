@@ -1,0 +1,10 @@
+0.333333333333 2 1
+1 true
+2 -0.5 4
+0.25 true 2i
+10 12 1 true
+6 18 8
+4 32
+11.25
+true true true true
+! Row 14: the derivative at 3 can't be worked out: near it, square root of a negative number (-2.99999999953e-07)

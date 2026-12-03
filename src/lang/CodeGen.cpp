@@ -547,6 +547,8 @@ private:
                 return Expression(list) + ".push(" +
                        As(*expr.args[1], list.type.info->element) + ")";
             }
+            case Expr::Kind::Integral:
+            case Expr::Kind::Derivative: return Calculus(expr);
             case Expr::Kind::Template: {
                 std::string code = "(std::string(" + Quote(expr.ops[0]) + ")";
                 for (std::size_t i = 0; i < expr.args.size(); ++i) {
@@ -784,6 +786,22 @@ private:
             }
         }
         return code + ")";
+    }
+
+    // mpp::integrate or mpp::derivative, given the function as a lambda of
+    // its variable.
+    std::string Calculus(const Expr& expr) {
+        const bool integral = expr.kind == Expr::Kind::Integral;
+        const Expr& body = *expr.args[integral ? 2 : 0];
+        const std::string function = "[&](double " + Variable(expr.varIdent, expr.varGreek) +
+                                     ") -> " + CppType(expr.type) + " { return " +
+                                     As(body, expr.type) + "; }";
+        if (integral) {
+            return "mpp::integrate(" + Loc(expr.opRef) + ", " + function + ", " +
+                   Real(*expr.args[0]) + ", " + Real(*expr.args[1]) + ")";
+        }
+        return "mpp::derivative(" + Loc(expr.ref) + ", " + function + ", " + Real(*expr.args[1]) +
+               ", " + expr.text + ")";
     }
 
     // A power whose result is complex: e^z is exp(z), and a whole exponent is

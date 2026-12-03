@@ -422,6 +422,35 @@ with the results protocol in phase 6). Notes:
 - Printing: `3 + 4i`, `2 - i`, `4i`, `-i`; a part smaller than 1e-12 of the
   other is dropped, so e^{îπ} prints as `-1`.
 
+### Numerical calculus
+
+**Status: done.** Notes:
+
+- Integrals: `\int_{a}^{b} body dx`, a fourth kind of `BigOpNode` (∫, `int`
+  in the popup; the popup now ranks exact names first so `in` still gives
+  ∈). Both limits are needed; they may be ±∞. The body reaches as far as
+  the differential: a word `d<name>` (`dx`, `dt`) or `d` then a Greek letter
+  (`d θ`), so `∫ x² + 1 dx` is ∫(x² + 1)dx; with nothing before it the body is
+  1. Inside an integral's body such a word ends the body instead of
+  multiplying. Nested integrals work (`∫∫ x⋅y dy dx`).
+- Derivatives: `\frac{d}{dx} body` and `\frac{d^{2}}{dx^{2}} body` are the
+  slope at the value x has where they are written (a variable, parameter,
+  loop counter or graph variable); x must be defined. The body is the term
+  after it, as for Σ. `f'(a)`, `f''(a)` (typed `'`, lowered to `′`) are the
+  slope of a one-argument function, built-in (`sin'`) or the document's.
+  Only first and second derivatives.
+- The variable is always ℝ; the body may be ℤ, ℝ or ℂ (a complex function is
+  done part by part). Results are ℝ or ℂ.
+- Runtime (runtime/include/mpp/calculus.hpp): Boost.Math tanh-sinh
+  quadrature (handles infinite limits and endpoint singularities, tolerance
+  1e-9; an error estimate above 1e-6 relative stops with "doesn't
+  converge"). Derivatives use Ridders' extrapolation of central differences,
+  starting at a tenth of |x| and retrying with a 10× smaller step if the
+  function fails nearby (ln′ near 0). Errors inside the function during a
+  derivative are reported at the derivative.
+- Not yet: partial derivatives (∂), indefinite/symbolic integrals,
+  derivatives of order 3+.
+
 ### Phase 7: probability
 
 - Lang: `X ~ Normal(μ, σ²)` and other Boost distributions, `𝔼[X]`, `Var(X)`,

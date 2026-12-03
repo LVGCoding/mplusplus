@@ -10,11 +10,12 @@
 // A big operator with limits, applied to what follows it:
 //   \sum_{k=1}^{n}     ∑  sum            \prod_{k=1}^{n}  ∏  product
 //   \bigcup_{i ∈ S}^{} ⋃  union          \bigcap_{…}^{…}  ⋂  intersection
+//   \int_{a}^{b}       ∫  integral (its body ends with dx)
 // The cursor path is [0 lower | 1 upper, ...]; entering lands in the lower
 // limit, where the variable is written.
 class BigOpNode : public EditorNode {
 public:
-    enum class Kind { SUM, PRODUCT, UNION, INTERSECTION };
+    enum class Kind { SUM, PRODUCT, UNION, INTERSECTION, INTEGRAL };
 
 private:
     Kind kind_ = Kind::SUM;
@@ -71,7 +72,7 @@ public:
         return upper_.get();
     }
 
-    // "sum", "prod", "bigcup", "bigcap", and back; and the drawn glyph.
+    // "sum", "prod", "bigcup", "bigcap", "int", and back; and the drawn glyph.
     static std::string_view CommandName(Kind kind);
     static std::optional<Kind> KindFromCommand(std::string_view name);
     static std::string_view Glyph(Kind kind);

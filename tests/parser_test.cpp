@@ -89,6 +89,13 @@ TEST(Parser,
 }
 
 TEST(Parser,
+     IntegralRoundTrips) {
+    for (const char* source : {"\\int_{0}^{1}x^{2} dx", "\\int_{-\\infty}^{\\infty}e^{-x} dx"}) {
+        EXPECT_EQ(RoundTrip(source), source);
+    }
+}
+
+TEST(Parser,
      UnknownBlackboardLetterIsText) {
     EXPECT_EQ(ParseAndDescribe("\\mathbb{X}"), R"(text("\mathbb"), group(text("X")))");
 }

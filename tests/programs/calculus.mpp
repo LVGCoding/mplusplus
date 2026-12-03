@@ -1,0 +1,14 @@
+print(\int_{0}^{1} x^{2} dx, \int_{0}^{\pi} sin(t) dt, \int_{1}^{2} dx)
+print(\int_{0}^{\infty} e^{-x} dx, \int_{-\infty}^{\infty} e^{-x^{2}} dx \approx \sqrt{\pi})
+print(\int_{0}^{1} \frac{1}{\sqrt{x}} dx, \int_{1}^{0} x dx, 2\int_{0}^{1} x + 1 dx + 1)
+print(\int_{0}^{1}\int_{0}^{1} x \cdot y dy dx, \int_{0}^{2\pi} e^{\hat{i}\theta} d\theta \approx 0, \int_{0}^{\pi} e^{\hat{i}\theta} d\theta)
+f(x) := x^{3} - 2x
+print(f'(2), f''(2), sin'(0), exp''(1) \approx e)
+x := 3
+print(\frac{d}{dx} x^{2}, \frac{d^{2}}{dx^{2}} x^{3}, \frac{d}{dx}(x^{2} + x) + 1)
+g(t) := \frac{d}{dt} t^{4}
+print(g(1), g(2))
+area(a, b) := \int_{a}^{b} f(s) ds
+print(area(0, 3))
+print(ln'(0.001) \approx 1000, ln''(0.05) \approx -400, sin''(1) \approx -sin(1), cos'(1) \approx -sin(1))
+print(\frac{d}{dx} \sqrt{x - 3})

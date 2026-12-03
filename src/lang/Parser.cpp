@@ -116,6 +116,9 @@ private:
     std::size_t pos_ = 0;
     // Open parentheses: inside them, rows continue onto the next.
     int depth_ = 0;
+    // Integrals whose body is being read: there, a word like dx (d and the
+    // variable) ends the body instead of multiplying it.
+    int integral_ = 0;
     // The token consumed last, to decide whether two values may be multiplied
     // by writing them next to each other.
     const Token* last_ = nullptr;
@@ -222,6 +225,7 @@ private:
     // block it opened, but not past the "}" of the block it is in.
     void SkipStatement() {
         depth_ = 0;
+        integral_ = 0;
         int braces = 0;
         for (;;) {
             const Token& next = Peek();
@@ -932,6 +936,9 @@ private:
                 SkipNewlines();
                 left = Binary(op.text, op.ref, std::move(left), ParseUnary());
             } else if (StartsOperand(next)) {
+                if (integral_ > 0 && AtDifferential()) {
+                    return left;  // the dx that ends an integral
+                }
                 CheckJuxtaposition(*last_, next);
                 // Implicit multiplication: no operator token, so it points
                 // at the space between the two values.
@@ -1192,6 +1199,9 @@ private:
         if (IsKeyword(word.text)) {
             Fail("'" + word.text + "' can't be used here.", word.ref);
         }
+        if (Peek().IsOp("′")) {
+            return ParsePrime(word);
+        }
         if (Peek().IsOp("(")) {
             return ParseCall(word);
         }
@@ -1353,6 +1363,9 @@ private:
     // Σ_{k=1}^{n} body or Σ_{k ∈ S} body: the body is the term after it
     // (Σ k² + 1 is (Σ k²) + 1).
     std::unique_ptr<Expr> ParseBigOp(const Token& token) {
+        if (token.text == "int") {
+            return ParseIntegral(token);
+        }
         auto expr = MakeExpr(Expr::Kind::BigOp, token.ref);
         expr->text = token.text;
         expr->opRef = token.ref;
@@ -1381,6 +1394,178 @@ private:
         }
         expr->args.push_back(ParseMultiplicative());
         expr->ref = Span(token.ref, expr->args.back()->ref);
+        return expr;
+    }
+
+    // Is the next token a differential, dx or d θ (d and a Greek letter)?
+    bool AtDifferential() {
+        const Token& next = Peek();
+        if (next.kind != Kind::Word || next.text.empty() || next.text[0] != 'd') {
+            return false;
+        }
+        return next.text.size() > 1 || (PeekAt(1).kind == Kind::Word && PeekAt(1).greek);
+    }
+
+    // Reads a differential (AtDifferential), binding its variable in `expr`;
+    // returns where it is.
+    SourceRef TakeDifferential(Expr& expr) {
+        const Token& d = Advance();
+        if (d.text.size() > 1) {
+            expr.var = d.text.substr(1);
+            expr.varIdent = d.ident.substr(1);
+            expr.varGreek = false;
+            expr.varRef = d.ref;
+            return d.ref;
+        }
+        const Token& name = Advance();
+        expr.var = name.text;
+        expr.varIdent = name.ident;
+        expr.varGreek = name.greek;
+        expr.varRef = name.ref;
+        return Span(d.ref, name.ref);
+    }
+
+    // ∫_{a}^{b} body dx: the body reaches as far as the dx (∫ x² + 1 dx is
+    // ∫ (x² + 1) dx); with nothing before the dx it is 1.
+    std::unique_ptr<Expr> ParseIntegral(const Token& token) {
+        auto expr = MakeExpr(Expr::Kind::Integral, token.ref);
+        expr->text = token.text;
+        expr->opRef = token.ref;
+        if (token.slots[0].empty() || token.slots[1].empty()) {
+            Fail("An integral is worked out numerically, so it needs both limits: from a "
+                 "(below) to b (above).",
+                 token.ref);
+        }
+        expr->args.push_back(ParseSlot(token.slots[0], token, "lower limit"));
+        expr->args.push_back(ParseSlot(token.slots[1], token, "upper limit"));
+        std::unique_ptr<Expr> body;
+        if (!AtDifferential()) {
+            ++integral_;
+            body = ParseAdditive();
+            --integral_;
+        }
+        if (!AtDifferential()) {
+            Unexpected(Peek(), "Expected d and the variable at the end of the integral, as in dx");
+        }
+        const SourceRef end = TakeDifferential(*expr);
+        if (!body) {
+            body = MakeExpr(Expr::Kind::Number, expr->varRef);
+            body->text = "1";
+        }
+        expr->args.push_back(std::move(body));
+        expr->ref = Span(token.ref, end);
+        return expr;
+    }
+
+    // Tokens of a fraction's slot without a trailing power, and the power's
+    // value if it is a whole number written alone (d², dx²); 1 without one,
+    // 0 for a power that isn't a whole number.
+    static int SplitOrder(const std::vector<Token>& slot, std::vector<const Token*>& rest) {
+        int order = 1;
+        for (const Token& token : slot) {
+            if (token.kind == Kind::Newline || token.kind == Kind::End) continue;
+            rest.push_back(&token);
+        }
+        if (!rest.empty() && rest.back()->kind == Kind::Structure &&
+            rest.back()->shape == Shape::Power) {
+            const auto& exponent = rest.back()->slots[0];
+            order = exponent.size() == 1 && exponent[0].kind == Kind::Number &&
+                            exponent[0].text.find_first_not_of("0123456789") == std::string::npos
+                        ? std::stoi(exponent[0].text)
+                        : 0;
+            rest.pop_back();
+        }
+        return order;
+    }
+
+    // \frac{d}{dx} body or \frac{d^2}{dx^2} body: the slope of body, as a
+    // function of x, at the value x has here. The body is the term after it,
+    // as for Σ. Null if the fraction isn't one.
+    std::unique_ptr<Expr> ParseDerivative(const Token& token) {
+        std::vector<const Token*> top;
+        std::vector<const Token*> bottom;
+        const int topOrder = SplitOrder(token.slots[0], top);
+        const int bottomOrder = SplitOrder(token.slots[1], bottom);
+        if (top.size() != 1 || !top[0]->IsWord("d")) {
+            return nullptr;
+        }
+        const bool word = bottom.size() == 1 && bottom[0]->kind == Kind::Word &&
+                          bottom[0]->text.size() > 1 && bottom[0]->text[0] == 'd';
+        const bool greek = bottom.size() == 2 && bottom[0]->IsWord("d") &&
+                           bottom[1]->kind == Kind::Word && bottom[1]->greek;
+        if (!word && !greek) {
+            return nullptr;
+        }
+        auto expr = MakeExpr(Expr::Kind::Derivative, token.ref);
+        expr->op = "d/dx";
+        expr->opRef = token.ref;
+        const Token& name = *bottom[greek ? 1 : 0];
+        expr->var = greek ? name.text : name.text.substr(1);
+        expr->varIdent = greek ? name.ident : name.ident.substr(1);
+        expr->varGreek = greek;
+        expr->varRef = name.ref;
+        if (topOrder != bottomOrder) {
+            Fail("The orders above and below don't match: write d²/d" + expr->var + "² for a "
+                 "second derivative.",
+                 token.ref);
+        }
+        if (topOrder != 1 && topOrder != 2) {
+            Fail("Only first and second derivatives can be worked out: d/d" + expr->var +
+                     " and d²/d" + expr->var + "².",
+                 token.ref);
+        }
+        expr->text = std::to_string(topOrder);
+        if (!StartsOperand(Peek()) && !Peek().IsOp("−")) {
+            Unexpected(Peek(), "Expected what to differentiate after d/d" + expr->var);
+        }
+        expr->args.push_back(ParseMultiplicative());
+        // The point: the value the variable has here.
+        auto point = MakeExpr(Expr::Kind::Name, expr->varRef);
+        point->text = expr->var;
+        point->ident = expr->varIdent;
+        point->greek = expr->varGreek;
+        expr->args.push_back(std::move(point));
+        expr->ref = Span(token.ref, expr->args[0]->ref);
+        return expr;
+    }
+
+    // f′(a) or f″(a), written with ' or ′: the slope of f at a.
+    std::unique_ptr<Expr> ParsePrime(const Token& name) {
+        int order = 0;
+        SourceRef primes = Peek().ref;
+        while (Peek().IsOp("′")) {
+            primes = Span(primes, Advance().ref);
+            ++order;
+        }
+        if (!Peek().IsOp("(")) {
+            Fail("′ makes the derivative of a function, as in f′(x).", primes);
+        }
+        if (order > 2) {
+            Fail("Only first and second derivatives can be worked out: " + name.text + "′ and " +
+                     name.text + "″.",
+                 primes);
+        }
+        auto call = ParseCall(name);
+        if (call->args.size() != 1) {
+            Fail(name.text + "′ is the slope of a function of one variable, so it takes one "
+                             "argument.",
+                 call->ref);
+        }
+        auto expr = MakeExpr(Expr::Kind::Derivative, call->ref);
+        expr->op = "′";
+        expr->opRef = Span(name.ref, primes);
+        expr->text = std::to_string(order);
+        // f′(a) is the slope of f(t) at t = a, with t a name nobody can write.
+        expr->var = "′";
+        expr->varIdent = "prime";
+        expr->varRef = call->ref;
+        auto point = std::move(call->args[0]);
+        auto variable = MakeExpr(Expr::Kind::Name, point->ref);
+        variable->text = expr->var;
+        variable->ident = expr->varIdent;
+        call->args[0] = std::move(variable);
+        expr->args.push_back(std::move(call));
+        expr->args.push_back(std::move(point));
         return expr;
     }
 
@@ -1514,6 +1699,9 @@ private:
         const Token& token = Advance();
         switch (token.shape) {
             case Shape::Fraction: {
+                if (auto derivative = ParseDerivative(token)) {
+                    return derivative;
+                }
                 auto expr = MakeExpr(Expr::Kind::Fraction, token.ref);
                 expr->opRef = token.ref;
                 expr->args.push_back(ParseSlot(token.slots[0], token, "numerator"));
