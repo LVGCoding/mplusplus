@@ -7,6 +7,7 @@
   <key>CFBundleName</key><string>M++</string>
   <key>CFBundleDisplayName</key><string>M++</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>@MACOSX_BUNDLE_ICON_FILE@</string>
   <key>CFBundleShortVersionString</key><string>@MPP_RELEASE_VERSION@</string>
   <key>CFBundleVersion</key><string>@MPP_RELEASE_BUILD@</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>

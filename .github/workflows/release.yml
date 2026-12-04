@@ -80,6 +80,17 @@ jobs:
         run: |
           export CXX="$(cygpath -w /ucrt64/bin/g++.exe)"
           python packaging/package.py windows --stage build/stage --output dist
+      - name: Check generated programs with Windows SDK Clang
+        shell: pwsh
+        run: |
+          # MinGW supplies pthread; also test the native Windows runtime path
+          # with a compiler using the Windows SDK and MSVC standard library.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$installation\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $env:CXX = (Get-Command clang++.exe -ErrorAction Stop).Source
+          if ((& $env:CXX -dumpmachine) -notmatch 'windows-msvc') { throw 'Expected Clang targeting the Windows SDK' }
+          python -c "import sys; from pathlib import Path; sys.path.insert(0, 'packaging'); import package; package.smoke_check(Path('dist/M++-windows-x86_64.exe'))"
       - uses: actions/upload-artifact@v7
         with:
           name: release-windows
@@ -114,6 +125,43 @@ jobs:
           path: dist/M++-macOS-universal.zip
           if-no-files-found: error
 
+  linux:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build python3 pkg-config binutils \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev libwayland-dev libxkbcommon-dev libdbus-1-dev
+      - name: Build Linux editor with Wayland, X11, and portal file dialogs
+        run: |
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMPLUSPLUS_PORTABLE=ON -DMPLUSPLUS_BUILD_TESTS=OFF \
+            -DGLFW_BUILD_WAYLAND=ON -DGLFW_BUILD_X11=ON -DNFD_PORTAL=ON
+          cmake --build build/release
+          cmake --install build/release --prefix build/stage --component Runtime
+      - name: Create and smoke-test the portable Linux tarball
+        run: python3 packaging/package.py linux --stage build/stage --output dist
+      - name: Check extracted package on Arch Linux (Omarchy base)
+        run: |
+          docker run --rm \
+            -v "$PWD/dist:/packages:ro" \
+            -v "$PWD/packaging/linux:/checks:ro" \
+            archlinux:base bash /checks/check-arch.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux
+          path: dist/M++-linux-x86_64.tar.gz
+          if-no-files-found: error
+
   source:
     needs: validate
     runs-on: ubuntu-latest
@@ -133,7 +181,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [validate, windows, macos, source]
+    needs: [validate, windows, macos, linux, source]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -10,6 +10,11 @@ set(MPP_RELEASE_BUILD "1" CACHE STRING "Release bundle build number")
 if(MPLUSPLUS_PORTABLE)
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(GLFW_BUILD_WAYLAND ON CACHE BOOL "Build Wayland support for Linux releases")
+    set(GLFW_BUILD_X11 ON CACHE BOOL "Build X11 support for Linux releases")
+    set(NFD_PORTAL ON CACHE BOOL "Use desktop portal file dialogs for Linux releases")
+  endif()
 endif()
 
 # Clay's CLAY({...}) macros rely on designated initializers, which need C++20.
@@ -179,6 +184,14 @@ add_executable(mplusplus
 target_link_libraries(mplusplus PRIVATE mplusplus_core nfd)
 mplusplus_set_warnings(mplusplus)
 
+if(WIN32)
+  enable_language(RC)
+  file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/mpp.ico" MPP_ICON_FILE)
+  configure_file(packaging/windows/icon.rc.in "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" @ONLY)
+  target_sources(mplusplus PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/icon.rc")
+  set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" PROPERTY OBJECT_DEPENDS "${MPP_ICON_FILE}")
+endif()
+
 if(MSVC)
   set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT mplusplus)
 endif()
@@ -192,10 +205,19 @@ if(MPLUSPLUS_PORTABLE AND WIN32 AND NOT MSVC)
   target_link_options(mplusplus PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 
+if(MPLUSPLUS_PORTABLE AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+   CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_link_options(mplusplus PRIVATE -static-libgcc -static-libstdc++)
+endif()
+
 if(MPLUSPLUS_PORTABLE AND APPLE)
+  set(MPP_MAC_ICON "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/mpp.icns")
+  target_sources(mplusplus PRIVATE "${MPP_MAC_ICON}")
+  set_source_files_properties("${MPP_MAC_ICON}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_target_properties(mplusplus PROPERTIES
     MACOSX_BUNDLE TRUE
     OUTPUT_NAME "M++"
+    MACOSX_BUNDLE_ICON_FILE "mpp.icns"
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Info.plist.in")
   set(MPP_INSTALL_RESOURCES "M++.app/Contents/Resources")
 else()
@@ -206,6 +228,9 @@ install(TARGETS mplusplus
   BUNDLE DESTINATION . COMPONENT Runtime
   RUNTIME DESTINATION . COMPONENT Runtime)
 install(DIRECTORY assets DESTINATION "${MPP_INSTALL_RESOURCES}" COMPONENT Runtime)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  install(FILES packaging/linux/README.txt DESTINATION . COMPONENT Runtime)
+endif()
 install(DIRECTORY "${MPP_RUNTIME_INCLUDE_DIR}/" DESTINATION "${MPP_INSTALL_RESOURCES}/runtime/include"
   COMPONENT Runtime)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/"

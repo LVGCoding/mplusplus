@@ -3,12 +3,24 @@
 // Errors and the entry point of a compiled M++ program.
 
 #include <cstdio>
-#include <pthread.h>
 #include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <utility>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <process.h>
+#else
+#include <pthread.h>
+#endif
 
 namespace mpp {
 
@@ -69,7 +81,26 @@ int run(Body body) {
     struct Task {
         Body* body;
         int result;
+#ifdef _WIN32
+        static unsigned __stdcall Start(void* data) {
+            auto* task = static_cast<Task*>(data);
+            task->result = run_here(*task->body);
+            return 0;
+        }
+#endif
     } task{&body, 1};
+#ifdef _WIN32
+    // Reserve the recursion stack; committing a whole GiB can fail on otherwise
+    // healthy machines. Use the CRT thread entry point for C++ runtime support.
+    const auto handle = _beginthreadex(nullptr, 1u << 30, &Task::Start, &task,
+                                      STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (!handle) {
+        return run_here(body);
+    }
+    const auto thread = reinterpret_cast<HANDLE>(handle);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+#else
     pthread_attr_t attributes;
     pthread_attr_init(&attributes);
     pthread_attr_setstacksize(&attributes, std::size_t{1} << 30);
@@ -79,10 +110,13 @@ int run(Body body) {
         task->result = run_here(*task->body);
         return nullptr;
     };
-    if (pthread_create(&thread, &attributes, start, &task) != 0) {
+    const int created = pthread_create(&thread, &attributes, start, &task);
+    pthread_attr_destroy(&attributes);
+    if (created != 0) {
         return run_here(body);
     }
     pthread_join(thread, nullptr);
+#endif
     return task.result;
 }
 

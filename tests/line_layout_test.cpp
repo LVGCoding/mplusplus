@@ -2,6 +2,8 @@
 #include "editor/fileText.h"
 #include "math/TextNode.h"
 #include "parser/parser.h"
+#include "ui/clay_renderer_raylib.h"
+#include "ui/font.h"
 #include "ui/layout_menu.h"
 #include "ui/layout_panels.h"
 
@@ -173,6 +175,55 @@ TEST_F(LineLayoutTest,
     LayoutFile(file);
     EXPECT_FLOAT_EQ(Row(file, 0).height, editor_style::LINE_HEIGHT);
     EXPECT_FLOAT_EQ(Label(1).y - Label(0).y, editor_style::LINE_HEIGHT);
+}
+
+TEST_F(LineLayoutTest,
+       MatrixDigitsStayAlignedAfterLineNumberMeasurementsAndZoom) {
+    // Exercise the production measurement callback without a window or font atlas.
+    GlyphInfo glyphs[95]{};
+    for (int i = 0; i < 95; ++i) {
+        glyphs[i].value = 32 + i;
+        glyphs[i].advanceX = 10;
+    }
+    Font fonts[FONT_COUNT]{};
+    for (auto& font : fonts) {
+        font.baseSize = 20;
+        font.glyphCount = 95;
+        font.glyphs = glyphs;
+    }
+    Clay_SetMeasureTextFunction(ClayRaylibMeasureText, fonts);
+
+    FileMpp file;
+    for (int zoom : {0, 1, 1, -1, 0}) {
+        file.ZoomText(zoom);
+        // An empty document caches the gutter's "1" before the matrix is entered.
+        file.SetSource("");
+        LayoutFile(file);
+        file.SetSource("print(\\begin{matrix}1&2\\\\3&4\\end{matrix})");
+        for (int frame = 0; frame < 4; ++frame) {
+            auto commands = LayoutFile(file);
+            std::vector<Clay_BoundingBox> digits(4);
+            int found = 0;
+            for (int32_t i = 0; i < commands.length; ++i) {
+                const auto* command = Clay_RenderCommandArray_Get(&commands, i);
+                if (command->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT ||
+                    command->boundingBox.x <= 40) {
+                    continue;
+                }
+                const auto& text = command->renderData.text.stringContents;
+                if (text.length == 1 && text.chars[0] >= '1' && text.chars[0] <= '4') {
+                    digits[text.chars[0] - '1'] = command->boundingBox;
+                    ++found;
+                }
+            }
+            ASSERT_EQ(found, 4);
+            EXPECT_FLOAT_EQ(digits[0].y, digits[1].y);
+            EXPECT_FLOAT_EQ(digits[2].y, digits[3].y);
+            for (const auto& digit : digits) {
+                EXPECT_FLOAT_EQ(digit.height, file.EditorFontSize());
+            }
+        }
+    }
 }
 
 TEST_F(LineLayoutTest,

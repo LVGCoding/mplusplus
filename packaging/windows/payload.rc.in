@@ -1,2 +1,3 @@
 #include <windows.h>
+1 ICON "@MPP_ICON_FILE@"
 101 RCDATA "@MPP_PAYLOAD_RC@"

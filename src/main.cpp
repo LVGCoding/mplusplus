@@ -21,7 +21,7 @@ static void HandleClayError(Clay_ErrorData error) {
 // Release CI runs this from an unrelated directory, without opening a window.
 static int CheckPortablePackage() {
     const auto resources = app_paths::ResourceDir();
-    for (const auto* relative : {"assets/font/LiberationSans-Regular.ttf",
+    for (const auto* relative : {"assets/icon/mpp.png", "assets/font/LiberationSans-Regular.ttf",
                                 "assets/font/LiberationSans-Bold.ttf",
                                 "assets/font/NotoSansMath-Regular.ttf", "assets/doc/help.mpp",
                                 "runtime/include/mpp/mpp.hpp", "runtime/include/Eigen/Core",
@@ -58,6 +58,15 @@ int main(int argc,
                    FLAG_WINDOW_HIGHDPI);
     InitWindow(1280, 720, "M++ Editor");
     DEFER(CloseWindow());
+#ifndef __APPLE__
+    // macOS uses the bundle's ICNS; SetWindowIcon is supported on Windows/Linux.
+    const auto iconPath = app_paths::ResourceDir() / "assets" / "icon" / "mpp.png";
+    Image icon = LoadImage(iconPath.string().c_str());
+    if (icon.data) {
+        SetWindowIcon(icon);
+        UnloadImage(icon);
+    }
+#endif
     // raylib quits on Escape by default. The editor uses Escape to close popups
     // (math menu, matrix insert wheel) and cancel deletes, so only the window's
     // close button quits.

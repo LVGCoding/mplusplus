@@ -129,8 +129,10 @@ Clay_Dimensions ClayRaylibMeasureText(Clay_StringSlice text,
     }
     maxWidth = std::max(maxWidth, lineWidth);
 
-    float lineHeight = config->lineHeight > 0 ? config->lineHeight : config->fontSize;
-    return {maxWidth, lineHeight * lineCount};
+    // Clay applies lineHeight itself and caches natural measurements without it
+    // in the key. Including it here lets gutter labels change matching digits'
+    // height and vertical alignment in the document.
+    return {maxWidth, static_cast<float>(config->fontSize) * lineCount};
 }
 
 void ClayRaylibRender(Clay_RenderCommandArray commands,

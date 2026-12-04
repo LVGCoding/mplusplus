@@ -5,7 +5,24 @@ M++ (bundled with the M++ Editor) is a work-in-progress programming language wri
 See the [project UML diagram](UML.md) for the editor and math-node structure.
 
 ## Installing
-Pre-compiled portable executables are available for Windows and macOS in [Releases](https://github.com/LVGCoding/mplusplus/releases). A C++ compiler is needed for the editor to be able to run M++ files.
+Pre-compiled portable builds for Windows, macOS, and Linux x86_64 (including
+Omarchy) are produced by the Release GitHub Actions workflow and attached to
+[Releases](https://github.com/LVGCoding/mplusplus/releases). A C++ compiler is
+needed for the editor to be able to run M++ files.
+
+For Linux, extract `M++-linux-x86_64.tar.gz`, then run:
+
+```sh
+tar -xzf M++-linux-x86_64.tar.gz
+./mplusplus/mplusplus
+```
+
+Keep the extracted folder together; it includes the app's icons, fonts, help,
+runtime headers, and licenses. The Linux build supports Wayland and X11 and
+uses desktop portals for file dialogs. It requires system OpenGL, D-Bus, and
+glibc 2.39+ (Ubuntu 24.04 or newer, or a current Omarchy/Arch system). On
+Omarchy/Arch, `sudo pacman -S --needed gcc` installs the compiler needed to run
+M++ documents.
 
 ## Running Scripts
 Use **Ctrl+R** (**Cmd+R** on macOS) to run the active document, just like **Run → Run**.
@@ -78,6 +95,10 @@ TEST(Parser, Fraction) {
 - **Linux:** raylib needs the X11/Wayland and OpenGL headers. On Debian/Ubuntu:
   `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev`.
   On Arch: `sudo pacman -S libx11 libxrandr libxinerama libxcursor libxi mesa wayland libxkbcommon`.
+  Linux portable builds enable Wayland and X11 and use desktop portals. Also
+  install `libdbus-1-dev` and `pkg-config` on Debian/Ubuntu, or `dbus` and
+  `pkgconf` on Arch. Development builds use GTK3 dialogs by default and need
+  `libgtk-3-dev` on Debian/Ubuntu or `gtk3` on Arch.
 - **macOS:** install the Xcode command line tools (`xcode-select --install`) and CMake (`brew install cmake`).
 - **Windows:** open the folder in Visual Studio 2022 (it reads `CMakePresets.json`), or run the commands above from a Developer PowerShell.
 

@@ -5,15 +5,18 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 REQUIRED = (
+    "assets/icon/mpp.png",
     "assets/font/LiberationSans-Regular.ttf",
     "assets/font/LiberationSans-Bold.ttf",
     "assets/font/NotoSansMath-Regular.ttf",
@@ -43,6 +46,24 @@ def check_dependencies(executable, platform):
         lines = run("otool", "-L", executable, capture_output=True, text=True).stdout.splitlines()
         libraries = [line.strip().split(" (", 1)[0] for line in lines if line.startswith("\t")]
         unexpected = [lib for lib in libraries if not lib.startswith(("/usr/lib/", "/System/Library/"))]
+    elif platform == "linux":
+        output = run("readelf", "-d", executable, capture_output=True, text=True).stdout
+        libraries = re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", output)
+        if not libraries:
+            raise RuntimeError("Could not inspect Linux executable dependencies")
+        system = {
+            "libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1",
+            "libGL.so.1", "libOpenGL.so.0", "libGLX.so.0", "libEGL.so.1",
+            "libdbus-1.so.3", "libX11.so.6", "libxkbcommon.so.0",
+            "libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1",
+        }
+        unexpected = [lib for lib in libraries if lib not in system]
+        environment = os.environ.copy()
+        environment.pop("LD_LIBRARY_PATH", None)
+        environment.pop("LD_PRELOAD", None)
+        resolved = run("ldd", executable, capture_output=True, text=True, env=environment).stdout
+        if "not found" in resolved:
+            raise RuntimeError("Unresolved Linux dependencies:\n" + resolved)
     else:
         output = run("objdump", "-p", executable, capture_output=True, text=True).stdout
         libraries = re.findall(r"DLL Name:\s*(\S+)", output, re.IGNORECASE)
@@ -101,6 +122,11 @@ def macos(stage, output):
     bundle = stage / "M++.app"
     executable = bundle / "Contents/MacOS/M++"
     check_resources(bundle / "Contents/Resources")
+    with (bundle / "Contents/Info.plist").open("rb") as file:
+        metadata = plistlib.load(file)
+    if (metadata.get("CFBundleIconFile") != "mpp.icns" or
+            not (bundle / "Contents/Resources/mpp.icns").is_file()):
+        raise RuntimeError("Missing macOS bundle icon or CFBundleIconFile entry")
     architectures = set(run("lipo", "-archs", executable,
                             capture_output=True, text=True).stdout.split())
     if not {"arm64", "x86_64"}.issubset(architectures):
@@ -120,9 +146,39 @@ def macos(stage, output):
     return target
 
 
+def linux(stage, output):
+    executable = stage / "mplusplus"
+    with executable.open("rb") as file:
+        header = file.read(20)
+    # ELF64, little endian, AMD x86-64; don't mislabel an ARM or macOS build.
+    if len(header) != 20 or header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
+        raise RuntimeError("The Linux package requires an x86_64 ELF executable")
+    if not os.access(executable, os.X_OK):
+        raise RuntimeError("The Linux executable is missing execute permission")
+    check_resources(stage)
+    if not (stage / "README.txt").is_file():
+        raise RuntimeError("Missing Linux launch instructions: README.txt")
+    check_dependencies(executable, "linux")
+    smoke_check(executable)
+    target = output / "M++-linux-x86_64.tar.gz"
+    with tarfile.open(target, "w:gz") as archive:
+        archive.add(stage, arcname="mplusplus")
+    # Check the distributed archive, including execute permissions and resources
+    # after relocation, rather than relying on the original build directory.
+    with tempfile.TemporaryDirectory(prefix="mplusplus-untar-check-") as temporary:
+        with tarfile.open(target, "r:gz") as archive:
+            archive.extractall(temporary, filter="data")
+        unpacked = Path(temporary) / "mplusplus"
+        check_resources(unpacked)
+        if not os.access(unpacked / "mplusplus", os.X_OK):
+            raise RuntimeError("The Linux archive lost executable permissions")
+        smoke_check(unpacked / "mplusplus")
+    return target
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("platform", choices=("windows", "macos"))
+    parser.add_argument("platform", choices=("windows", "macos", "linux"))
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("dist"))
     parser.add_argument("--work", type=Path, default=Path("build/package"))
@@ -130,8 +186,10 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     if args.platform == "windows":
         artifact = windows(args.stage.resolve(), args.output.resolve(), args.work.resolve())
-    else:
+    elif args.platform == "macos":
         artifact = macos(args.stage.resolve(), args.output.resolve())
+    else:
+        artifact = linux(args.stage.resolve(), args.output.resolve())
     print(f"Created and checked {artifact}")
 
 
