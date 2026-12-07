@@ -154,6 +154,20 @@ class DependencyTest(unittest.TestCase):
         with patch.object(package, "run", side_effect=result):
             package.check_dependencies(Path("mplusplus"), "linux")
 
+    def test_linux_accepts_glibc_dynamic_loader_in_needed_entries(self):
+        result = self.linux_result(["libc.so.6", "ld-linux-x86-64.so.2"],
+                                   "libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6\n"
+                                   "/lib64/ld-linux-x86-64.so.2 (0x00007f0000000000)\n")
+        with patch.object(package, "run", side_effect=result):
+            package.check_dependencies(Path("mplusplus"), "linux")
+
+    def test_linux_rejects_unresolved_dynamic_loader(self):
+        result = self.linux_result(["libc.so.6", "ld-linux-x86-64.so.2"],
+                                   "ld-linux-x86-64.so.2 => not found\n")
+        with patch.object(package, "run", side_effect=result):
+            with self.assertRaisesRegex(RuntimeError, "Unresolved Linux dependencies"):
+                package.check_dependencies(Path("mplusplus"), "linux")
+
     def test_linux_rejects_dynamic_editor_and_cpp_libraries(self):
         for library in ("libraylib.so.550", "libnfd.so.1", "libstdc++.so.6"):
             with self.subTest(library=library):

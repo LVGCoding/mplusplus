@@ -53,6 +53,8 @@ def check_dependencies(executable, platform):
             raise RuntimeError("Could not inspect Linux executable dependencies")
         system = {
             "libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1",
+            # The x86_64 glibc loader can also appear in DT_NEEDED.
+            "ld-linux-x86-64.so.2",
             "libGL.so.1", "libOpenGL.so.0", "libGLX.so.0", "libEGL.so.1",
             "libdbus-1.so.3", "libX11.so.6", "libxkbcommon.so.0",
             "libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1",
