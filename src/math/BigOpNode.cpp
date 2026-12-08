@@ -44,7 +44,11 @@ void BigOpNode::Render(const RenderContext& context) {
             renderLimit(upper_);
         }
         node_style::Text(Glyph(kind_), std::round(fontSize * SYMBOL_SCALE), FONT_MATH);
-        renderLimit(lower_);
+        // Likewise an empty lower limit (a pasted \int f(x) dx).
+        const auto* lowerLine = dynamic_cast<const LineNode*>(lower_.get());
+        if (outlined || !lowerLine || !lowerLine->IsEmpty()) {
+            renderLimit(lower_);
+        }
     }
 }
 

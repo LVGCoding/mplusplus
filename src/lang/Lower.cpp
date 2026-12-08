@@ -319,6 +319,9 @@ private:
         }
         if (const auto* fraction = dynamic_cast<const FracNode*>(node)) {
             auto [numerator, denominator] = fraction->GetChildren();
+            if (fraction->IsBinomial()) {
+                return "C(" + PlainText(numerator) + ", " + PlainText(denominator) + ")";
+            }
             return grouped(PlainText(numerator)) + "/" + grouped(PlainText(denominator));
         }
         if (const auto* root = dynamic_cast<const SqrtNode*>(node)) {
@@ -359,6 +362,9 @@ private:
         if (const auto* fraction = dynamic_cast<const FracNode*>(&node)) {
             auto [numerator, denominator] = fraction->GetChildren();
             token.shape = Token::Shape::Fraction;
+            if (fraction->IsBinomial()) {
+                token.text = "binom";
+            }
             token.slots.push_back(Slot(numerator, {index, 0}));
             token.slots.push_back(Slot(denominator, {index, 1}));
         } else if (const auto* root = dynamic_cast<const SqrtNode*>(&node)) {

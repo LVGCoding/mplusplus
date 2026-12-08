@@ -140,4 +140,17 @@ std::string to_text(const Set<T>& set) {
     return text + "}";
 }
 
+// A set used as the indices of a vector or matrix built entry by entry
+// (v_{i ∈ S} := …): it must have no gaps.
+inline Set<std::int64_t> index_set(int at, Set<std::int64_t> set) {
+    if (!set.items.empty()) {
+        const std::int64_t first = *set.items.begin();
+        const std::int64_t last = *set.items.rbegin();
+        if (static_cast<std::uint64_t>(last - first) + 1 != set.items.size()) {
+            fail_at(at, "the indices " + to_text(set) + " have gaps; use whole numbers a..b");
+        }
+    }
+    return set;
+}
+
 }  // namespace mpp

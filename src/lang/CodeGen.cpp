@@ -524,6 +524,7 @@ private:
             case Expr::Kind::Set: return SetLiteral(expr);
             case Expr::Kind::Builder: return Builder(expr);
             case Expr::Kind::BigOp: return BigOp(expr);
+            case Expr::Kind::Tabulate: return Tabulate(expr);
             case Expr::Kind::Quantifier: return Quantifier(expr);
             case Expr::Kind::TypeName:
             case Expr::Kind::StructType: return "";
@@ -664,6 +665,30 @@ private:
             code += insert;
         }
         return code + " } return s; }()";
+    }
+
+    // for (const auto i : indices) over a Tabulate's indices, which must have
+    // no gaps (a..b never does).
+    std::string ForIndices(const Expr& expr) {
+        const Expr& domain = *expr.args[0];
+        std::string indices = Domain(domain);
+        if (domain.kind != Expr::Kind::Range) {
+            indices = "mpp::index_set(" + Loc(domain.ref) + ", " + indices + ")";
+        }
+        return "for (const auto " + Variable(expr.varIdent, expr.varGreek) + " : " + indices +
+               ")";
+    }
+
+    std::string Tabulate(const Expr& expr) {
+        if (expr.text != "matrix") {
+            return "[&] { std::vector<double> t; " + ForIndices(expr) + " { t.push_back(" +
+                   Real(*expr.args[1]) + "); } return mpp::vector_of(t); }()";
+        }
+        const Expr& columns = *expr.args[1];
+        return "[&] { std::vector<std::vector<double>> t; " + ForIndices(expr) +
+               " { auto& row = t.emplace_back(); " + ForIndices(columns) + " { row.push_back(" +
+               Real(*columns.args[1]) + "); } } return mpp::matrix_of(" + Loc(expr.opRef) +
+               ", t); }()";
     }
 
     std::string BigOp(const Expr& expr) {
@@ -1063,12 +1088,19 @@ private:
             }
             return code + ")";
         }
+        if (expr.text == "seed") {
+            return "mpp::seed(" + Loc(expr.ref) + ", " + Expression(*expr.args[0]) + ")";
+        }
         const BuiltinFunction* function = FindBuiltinFunction(expr.text);
         if (function->result == BuiltinFunction::Result::Special) {
             // Sizes stay whole; a number given to norm becomes ℝ.
             std::string code = "mpp::" + expr.text + "(" + Loc(expr.ref);
             for (const auto& arg : expr.args) {
-                code += ", " + (expr.text == "norm" ? Real(*arg) : Expression(*arg));
+                const bool real = expr.text == "norm" || expr.text == "poisson" ||
+                                  expr.text == "normal" ||
+                                  ((expr.text == "eigenvector" || expr.text == "binomial") &&
+                                   arg != expr.args[0]);
+                code += ", " + (real ? Real(*arg) : Expression(*arg));
             }
             return code + ")";
         }

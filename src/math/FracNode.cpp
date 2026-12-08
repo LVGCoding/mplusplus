@@ -7,9 +7,11 @@
 #include <cmath>
 
 FracNode::FracNode(std::unique_ptr<EditorNode> numerator,
-                   std::unique_ptr<EditorNode> denominator)
+                   std::unique_ptr<EditorNode> denominator,
+                   bool binomial)
     : numerator_(std::move(numerator)),
-      denominator_(std::move(denominator)) {}
+      denominator_(std::move(denominator)),
+      binomial_(binomial) {}
 
 // Numerator over a fraction bar over the denominator, both slightly smaller
 // and centred. The bar spans the wider of the two plus a little overhang.
@@ -29,6 +31,26 @@ void FracNode::Render(const RenderContext& context) {
             }
         });
     };
+    if (binomial_) {
+        // (n over k): the two slots stacked between parentheses, no bar.
+        const auto gap = static_cast<uint16_t>(std::round(fontSize * 0.08f));
+        CLAY(GetClayId(),
+             {.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
+                         .childGap = gap,
+                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+                         .layoutDirection = CLAY_LEFT_TO_RIGHT}}) {
+            node_style::DelimiterSymbol(node_style::Delimiter::PAREN, false, fontSize);
+            CLAY_AUTO_ID({.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
+                                     .childGap = static_cast<uint16_t>(barThickness + 4),
+                                     .childAlignment = {.x = CLAY_ALIGN_X_CENTER},
+                                     .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+                renderPart(numerator_);
+                renderPart(denominator_);
+            }
+            node_style::DelimiterSymbol(node_style::Delimiter::PAREN, true, fontSize);
+        }
+        return;
+    }
     CLAY(GetClayId(),
          {.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
                      .padding = {overhang, overhang, 0, 0},
@@ -92,7 +114,7 @@ FracNode::GetSize() {
 }
 
 std::string FracNode::ToText() const {
-    return "\\frac{" + (numerator_ ? numerator_->ToText() : std::string()) + "}{" +
+    return std::string(binomial_ ? "\\binom{" : "\\frac{") + (numerator_ ? numerator_->ToText() : std::string()) + "}{" +
            (denominator_ ? denominator_->ToText() : std::string()) + "}";
 }
 
@@ -158,7 +180,7 @@ void FracNode::SetChildren(std::unique_ptr<EditorNode> numerator,
 }
 
 std::unique_ptr<EditorNode> FracNode::Clone() const {
-    auto copy = std::make_unique<FracNode>(CloneOf(numerator_), CloneOf(denominator_));
+    auto copy = std::make_unique<FracNode>(CloneOf(numerator_), CloneOf(denominator_), binomial_);
     copy->CopyIdFrom(*this);
     return copy;
 }

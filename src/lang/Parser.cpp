@@ -2,6 +2,7 @@
 
 #include "Builtins.h"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <utility>
@@ -624,6 +625,7 @@ private:
         if (op.IsOp("←")) {
             statement->kind = Stmt::Kind::Assign;
             statement->value = ParseExpression();
+            MakeTabulate(*statement);
         } else {
             statement->kind = Stmt::Kind::Define;
             if (op.IsOp("∈")) {
@@ -635,10 +637,57 @@ private:
             } else {
                 statement->value = ParseExpression();
             }
+            MakeTabulate(*statement);
         }
         statement->ref = Span(name.ref, statement->value ? statement->value->ref
                                         : statement->typeRef);
         return statement;
+    }
+
+    // Is a subscript item a binding, i ∈ S?
+    static bool IsBinding(const Expr& item) {
+        return item.kind == Expr::Kind::Compare && item.ops.size() == 1 && item.ops[0] == "∈" &&
+               item.args[0]->kind == Expr::Kind::Name;
+    }
+
+    // v_{i ∈ 1..n} := f(i) and M_{i ∈ 1..n, j ∈ 1..m} := f(i, j): the whole
+    // vector or matrix, built entry by entry. The subscript becomes part of
+    // the value, a Tabulate.
+    void MakeTabulate(Stmt& statement) {
+        auto& items = statement.indices;
+        const auto bindings = std::count_if(items.begin(), items.end(),
+                                            [](const auto& item) { return IsBinding(*item); });
+        if (bindings == 0) {
+            return;
+        }
+        if (static_cast<std::size_t>(bindings) != items.size() || items.size() > 2) {
+            Fail("To build a vector, write " + statement.name + "_{i ∈ 1..n} := …; for a matrix, " +
+                     statement.name + "_{i ∈ 1..n, j ∈ 1..m} := …",
+                 statement.indexRef);
+        }
+        if (!statement.value) {
+            Fail("Give the entries a value: " + statement.name + "_{i ∈ …} := …",
+                 statement.indexRef);
+        }
+        std::unique_ptr<Expr> value = std::move(statement.value);
+        for (std::size_t k = items.size(); k-- > 0;) {
+            Expr& binding = *items[k];
+            auto tabulate = MakeExpr(Expr::Kind::Tabulate, Span(statement.indexRef, value->ref));
+            tabulate->opRef = statement.indexRef;
+            const Expr& variable = *binding.args[0];
+            tabulate->var = variable.text;
+            tabulate->varIdent = variable.ident;
+            tabulate->varGreek = variable.greek;
+            tabulate->varRef = variable.ref;
+            if (k == 0 && items.size() == 2) {
+                tabulate->text = "matrix";
+            }
+            tabulate->args.push_back(std::move(binding.args[1]));
+            tabulate->args.push_back(std::move(value));
+            value = std::move(tabulate);
+        }
+        statement.value = std::move(value);
+        items.clear();
     }
 
     // A graph: each line is a function of the x variable (y = x², or just x²)
@@ -1699,6 +1748,16 @@ private:
         const Token& token = Advance();
         switch (token.shape) {
             case Shape::Fraction: {
+                if (token.text == "binom") {
+                    // \binom{n}{k}: n choose k.
+                    auto call = MakeExpr(Expr::Kind::Call, token.ref);
+                    call->text = "binom";
+                    call->opRef = token.ref;
+                    call->args.push_back(ParseSlot(token.slots[0], token, "top of the binomial"));
+                    call->args.push_back(
+                        ParseSlot(token.slots[1], token, "bottom of the binomial"));
+                    return call;
+                }
                 if (auto derivative = ParseDerivative(token)) {
                     return derivative;
                 }

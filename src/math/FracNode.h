@@ -6,17 +6,20 @@
 #include <string>
 #include <utility>
 
-// \frac{numerator}{denominator}
+// \frac{numerator}{denominator}, or \binom{n}{k}: the same two stacked slots,
+// drawn in parentheses without a bar.
 class FracNode : public EditorNode {
 private:
     std::unique_ptr<EditorNode> numerator_;
     std::unique_ptr<EditorNode> denominator_;
+    bool binomial_ = false;
 
 public:
     FracNode() = default;
 
     FracNode(std::unique_ptr<EditorNode> numerator,
-             std::unique_ptr<EditorNode> denominator);
+             std::unique_ptr<EditorNode> denominator,
+             bool binomial = false);
 
     ~FracNode() override = default;
 
@@ -58,6 +61,11 @@ public:
     std::pair<EditorNode*,
               EditorNode*>
     GetChildren() const;
+
+    // \binom{n}{k} rather than a fraction.
+    bool IsBinomial() const {
+        return binomial_;
+    }
 
     void SetChildren(std::unique_ptr<EditorNode> numerator,
                      std::unique_ptr<EditorNode> denominator);

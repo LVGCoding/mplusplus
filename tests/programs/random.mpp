@@ -1,0 +1,29 @@
+seed(42)
+first := random()
+seed(42)
+print("same seed, same number:", random() = first)
+N := 100000
+u := 0.0
+d := 0
+k := 0
+b := 0
+z := 0.0
+lowest := 6
+highest := 1
+for t \in 1..N \{
+    u \leftarrow u + random()
+    roll := randint(1, 6)
+    lowest \leftarrow min(lowest, roll)
+    highest \leftarrow max(highest, roll)
+    d \leftarrow d + roll
+    k \leftarrow k + poisson(2.5)
+    b \leftarrow b + binomial(10, 0.3)
+    z \leftarrow z + normal(5, 2)
+\}
+print("random mean near 1/2:", |\frac{u}{N} - 0.5| < 0.01)
+print("dice from 1 to 6:", lowest, highest, |\frac{d}{N} - 3.5| < 0.03)
+print("poisson mean near 2.5:", |\frac{k}{N} - 2.5| < 0.03)
+print("binomial mean near 3:", |\frac{b}{N} - 3| < 0.03)
+print("normal mean near 5:", |\frac{z}{N} - 5| < 0.05)
+print(poisson(0), binomial(7, 1), binomial(7, 0), normal(3, 0))
+print(randint(2, 1))

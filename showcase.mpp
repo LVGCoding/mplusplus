@@ -1,0 +1,46 @@
+r:=5
+\mu:=5
+p:=.2
+% State = receptors bound when an action potential arrives: 0..r, so r+1 states (entry i+1 is state i).
+% From i: the r-i free receptors are each hit with chance 1-e^{-\mu /r}, then k of the i that were already bound release (Binomial(i, p)), so j-i+k of the free ones must bind.
+M_{i\in0..r,j\in0..r} :=\sum_{k=0}^{i}\binom{i}{k} *p^{k} *(1-p)^{i-k} *\binom{r-i}{j-i+k} *(1-e^{-\mu /r} )^{j-i+k} *(e^{-\mu /r} )^{r-j-k}
+% Calculate stationary distribution
+w:= eigenvector(M^{\top}, 1)
+\pi:=\frac{w}{\sum_{x\in1..r+1}^{} w_{x}}
+
+print("Part G theory",\frac{1}{\mu }\sum_{x\in0..r}^{} \pi _{x+1} *( x\frac{\mu }{r} +( r-x)(\frac{\mu }{r} +e^{-\mu /r} -1)))
+print("Part G theory",\sum_{x\in0..r}^{} \pi_{x+1}( 1-( e^{-\mu /r}( \frac{\mu}{r}+1))^{r-x} *( e^{-\mu /r}( \frac{\mu}{r}))^{x}))
+
+% Monte Carlo check: simulate the synapse one action potential at a time.
+seed(12345)
+burnIn := 1000
+trials := 200000
+bound := 0
+released := 0
+wasted := 0
+wastefulSpikes := 0
+for t \in 1..burnIn + trials \{
+    % The spike: each receptor is hit by a Poisson(\mu /r) number of neurotransmitters.
+    spikeWaste := 0
+    spikeTotal := 0
+    newlyBound := 0
+    for j \in 1..r \{
+        n := poisson(\frac{\mu }{r})
+        spikeTotal \leftarrow spikeTotal + n
+        if j \leq bound \{
+            spikeWaste \leftarrow spikeWaste + n
+        \} else if n \geq 1 \{
+            spikeWaste \leftarrow spikeWaste + n - 1
+            newlyBound \leftarrow newlyBound + 1
+        \}
+    \}
+    % After the spike, each receptor that was already bound lets go with probability p.
+    bound \leftarrow bound - binomial(bound, p) + newlyBound
+    if t > burnIn \{
+        released \leftarrow released + spikeTotal
+        wasted \leftarrow wasted + spikeWaste
+        if spikeWaste > 0 \{ wastefulSpikes \leftarrow wastefulSpikes + 1 \}
+    \}
+\}
+print("simulated fraction wasted:", \frac{wasted}{released})
+print("simulated P(next spike wastes one):", \frac{wastefulSpikes}{trials})

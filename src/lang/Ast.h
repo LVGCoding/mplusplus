@@ -129,6 +129,10 @@ struct Expr {
                   // {x ∈ S : P} has args[1] = x
         BigOp,    // text "sum", "prod", "bigcup", "bigcap": Σ_{var ∈ args[0]} args[1]
         Quantifier, // text "∀" or "∃": ∀ var ∈ args[0] : args[1]
+        Tabulate, // a vector built entry by entry, v_{var ∈ args[0]} := args[1]; with
+                  // text "matrix", args[1] is a Tabulate for the columns:
+                  // M_{i ∈ 1..n, j ∈ 1..m} := f(i, j). args[0] is a range a..b or a
+                  // set of ℤ without gaps; its k-th element gives entry k.
         TypeName, // a built-in set used as a value: text "ℝ", "Σ*", ... (for T*)
         StructType, // ⟨name ∈ Σ*, age ∈ ℝ⟩: fields
         StructValue, // ⟨name = "Bob", age = 4⟩: ops are the field names, args the values

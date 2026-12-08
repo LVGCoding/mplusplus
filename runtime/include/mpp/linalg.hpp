@@ -63,6 +63,28 @@ inline Matrix ones(int at, Int rows, Int columns) {
     return Matrix::Ones(size_of(at, rows), size_of(at, columns));
 }
 
+// Built entry by entry (M_{i ∈ 1..n, j ∈ 1..m} := …).
+inline Vector vector_of(const std::vector<double>& values) {
+    Vector v(static_cast<Eigen::Index>(values.size()));
+    for (std::size_t i = 0; i < values.size(); ++i) v(static_cast<Eigen::Index>(i)) = values[i];
+    return v;
+}
+inline Matrix matrix_of(int at, const std::vector<std::vector<double>>& rows) {
+    const std::size_t columns = rows.empty() ? 0 : rows[0].size();
+    Matrix m(static_cast<Eigen::Index>(rows.size()), static_cast<Eigen::Index>(columns));
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        if (rows[r].size() != columns) {
+            fail_at(at, "row " + std::to_string(r + 1) + " has " +
+                            std::to_string(rows[r].size()) + " entries, but row 1 has " +
+                            std::to_string(columns));
+        }
+        for (std::size_t c = 0; c < columns; ++c) {
+            m(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)) = rows[r][c];
+        }
+    }
+    return m;
+}
+
 // --- Sizes ------------------------------------------------------------------------------
 
 inline std::string size_text(const Vector& v) { return std::to_string(v.size()) + " entries"; }
@@ -274,6 +296,29 @@ inline Matrix eigenvectors(int at, const Matrix& m) {
         vectors.col(static_cast<Eigen::Index>(i)) = column.normalized();
     }
     return vectors;
+}
+
+// The eigenvector for the eigenvalue λ: a unit vector v with A⋅v = λ⋅v, its
+// largest entry positive. It works even when A has complex eigenvalues
+// elsewhere. (For a Markov chain with rows that add up to 1, the stationary
+// distribution is eigenvector(P^⊤, 1), divided by the sum of its entries.)
+template <class = void>
+inline Vector eigenvector(int at, const Matrix& m, double lambda) {
+    square(at, m, "an eigenvector");
+    if (m.rows() == 0) fail_at(at, "an empty matrix has no eigenvectors");
+    const Matrix shifted = m - lambda * Matrix::Identity(m.rows(), m.cols());
+    Eigen::JacobiSVD<Matrix> svd(shifted, Eigen::ComputeFullV);
+    // Singular values are largest first: the last one is 0 for an eigenvalue.
+    const Eigen::Index last = svd.singularValues().size() - 1;
+    const double scale = std::max({1.0, m.norm(), std::abs(lambda)});
+    if (svd.singularValues()(last) > 1e-8 * scale) {
+        fail_at(at, to_text(lambda) + " isn't an eigenvalue of this matrix");
+    }
+    Vector v = svd.matrixV().col(last);
+    Eigen::Index largest = 0;
+    v.cwiseAbs().maxCoeff(&largest);
+    if (v(largest) < 0) v = -v;
+    return v.normalized();
 }
 
 // --- Comparing ------------------------------------------------------------------------------

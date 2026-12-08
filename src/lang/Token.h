@@ -25,7 +25,7 @@ struct Token {
     // What kind of structure a Structure token is.
     enum class Shape {
         None,
-        Fraction,  // slots: {numerator, denominator}
+        Fraction,  // slots: {numerator, denominator}; text "binom" for \binom{n}{k}
         Root,      // slots: {argument} or {argument, index}
         Power,     // slots: {exponent}; raises what comes before it
         Group,     // slots: {contents}, a bare {...} group from the source

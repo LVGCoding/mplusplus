@@ -135,6 +135,7 @@ std::string DescribeExpr(const lang::Expr& expr) {
         }
         case K::BigOp:
         case K::Quantifier:
+        case K::Tabulate:
             return "(" + expr.text + " " + expr.var + " ∈ " + DescribeExpr(*expr.args[0]) + " " +
                    DescribeExpr(*expr.args[1]) + ")";
         case K::Cases: {
@@ -521,6 +522,37 @@ TEST(Check, VectorsAndMatrices) {
               "Vectors and matrices hold real numbers: write ℝ^… .");
     EXPECT_EQ(FirstError("x := 2\nprint(x_{1})"), "x is a single value (ℤ), so it has no entries.");
     EXPECT_EQ(FirstError("print(I_{3} + 0_{3 \\times 3}, 1_{2})"), "");
+}
+
+TEST(Check, BuiltVectorsMatricesBinomialsAndEigenvectors) {
+    EXPECT_EQ(FirstError("M_{i \\in 1..3, j \\in 1..2} := i + j\nprint(M_{1,2}, det(M))"),
+              "");  // the size is checked when the program runs
+    EXPECT_EQ(FirstError("n := 3\nv_{k \\in \\{1..n\\}} := \\frac{1}{k}\nprint(v \\cdot v)"), "");
+    EXPECT_EQ(FirstError("v_{k \\in 1..2..9} := k"),
+              "Indices can't skip any numbers, so they can't have a step: write a..b.");
+    EXPECT_EQ(FirstError("v_{k \\in 1..3} := \"a\""),
+              "The entries of a vector are real numbers, but this is in Σ*.");
+    EXPECT_EQ(FirstError("M_{i \\in 1..3, i \\in 1..3} := 1"),
+              "The row and column need different names, as in i and j.");
+    EXPECT_EQ(FirstError("M_{i \\in 1..3, 2} := 1"),
+              "To build a vector, write M_{i ∈ 1..n} := …; for a matrix, M_{i ∈ 1..n, j ∈ 1..m} "
+              ":= …");
+    EXPECT_EQ(FirstError("print(\\binom{5}{2} + 1, binom(4, 2))"), "");
+    EXPECT_EQ(FirstError("print(\\binom{5.5}{2})"),
+              "binom needs whole numbers (ℤ), but this is in ℝ.");
+    EXPECT_EQ(FirstError("seed(1)\nk := poisson(2) + binomial(5, 0.5) + randint(1, 6)\n"
+                         "x := random() + normal(0, 1)\nprint(k, x)"),
+              "");
+    EXPECT_EQ(FirstError("print(randint(1, 6.5))"),
+              "randint needs whole numbers (ℤ), but this is in ℝ.");
+    EXPECT_EQ(FirstError("print(binomial(2.5, 0.5))"),
+              "binomial needs a whole number of tries (ℤ) first, but this is in ℝ.");
+    EXPECT_EQ(FirstError("seed(1.5)"), "seed needs a whole number (ℤ), but this is in ℝ.");
+    EXPECT_EQ(FirstError("x := seed(1)"), "seed(…) doesn't give a value.");
+    EXPECT_EQ(FirstError("random := 3"), "random is a built-in function; choose another name.");
+    EXPECT_EQ(FirstError("A := \\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\n"
+                         "w := eigenvector(A^{\\top}, 1)\nprint(w_{1})"),
+              "");
 }
 
 TEST(Parse, Calculus) {

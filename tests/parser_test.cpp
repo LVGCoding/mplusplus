@@ -334,3 +334,105 @@ INSTANTIATE_TEST_SUITE_P(
                       "\\sum_{k=1}^{n} k + \\bigcup_{i \\in S}^{} A_{i}",
                       "\\begin{matrix}a\\end{pmatrix}",
                       "trailing backslash \\"));
+
+// Big operators with missing limits
+
+TEST(Parser,
+     BigOpLimitsAreOptional) {
+    EXPECT_EQ(RoundTrip("\\sum_{x \\in S} x"), "\\sum_{x \\in S}^{} x");
+    EXPECT_EQ(RoundTrip("\\sum^{n}_{k=1}"), "\\sum_{k=1}^{n}");
+    EXPECT_EQ(RoundTrip("\\sum _{k} k"), "\\sum_{k}^{} k");
+    EXPECT_EQ(RoundTrip("\\int f"), "\\int_{}^{} f");
+}
+
+// Pasting LaTeX from a document
+
+TEST(ImportLatex,
+     SumWithOnlyALowerLimit) {
+    EXPECT_EQ(Parser::ImportLatex("\\sum _{x\\in S} x"), "\\sum _{x\\in S} x");
+    EXPECT_EQ(RoundTrip(Parser::ImportLatex("\\sum _{x\\in S} x")), "\\sum_{x\\in S}^{} x");
+}
+
+TEST(ImportLatex,
+     BracesSingleTokenArguments) {
+    EXPECT_EQ(Parser::ImportLatex("x^2 + x_i"), "x^{2} + x_{i}");
+    EXPECT_EQ(Parser::ImportLatex("\\sum_{k=1}^n k"), "\\sum_{k=1}^{n} k");
+    EXPECT_EQ(Parser::ImportLatex("\\sum_k^\\infty"), "\\sum_{k}^{\\infty}");
+    EXPECT_EQ(Parser::ImportLatex("\\frac12 + \\frac a b"), "\\frac{1}{2} + \\frac{a}{b}");
+    EXPECT_EQ(Parser::ImportLatex("\\sqrt2"), "\\sqrt{2}");
+    EXPECT_EQ(Parser::ImportLatex("e^{\\frac12}"), "e^{\\frac{1}{2}}");
+}
+
+TEST(ImportLatex,
+     DropsSizingAndStyle) {
+    EXPECT_EQ(Parser::ImportLatex("\\left( \\frac{a}{b} \\right)"), "( \\frac{a}{b} )");
+    EXPECT_EQ(Parser::ImportLatex("\\displaystyle\\sum\\limits_{i=1}^{n} \\bigl[x\\bigr]"),
+              "\\sum_{i=1}^{n} [x]");
+    EXPECT_EQ(Parser::ImportLatex("\\left. f \\right|_{0}"), " f |_{0}");
+    EXPECT_EQ(Parser::ImportLatex("a\\,b\\quad c\\!d"), "a b  cd");
+}
+
+TEST(ImportLatex,
+     PairedDelimitersBecomeCommands) {
+    EXPECT_EQ(Parser::ImportLatex("\\left| x \\right|"), "\\abs{ x }");
+    EXPECT_EQ(Parser::ImportLatex("\\lvert x\\rvert"), "\\abs{ x}");
+    EXPECT_EQ(Parser::ImportLatex("\\left\\lfloor\\frac{n}{2}\\right\\rfloor"),
+              "\\floor{\\frac{n}{2}}");
+    EXPECT_EQ(Parser::ImportLatex("\\lceil x \\rceil"), "\\ceil{ x }");
+    EXPECT_EQ(Parser::ImportLatex("\\left\\| v \\right\\|"), "\\norm{ v }");
+}
+
+TEST(ImportLatex,
+     DisplayMathWrappers) {
+    EXPECT_EQ(Parser::ImportLatex("$x^2$"), "x^{2}");
+    EXPECT_EQ(Parser::ImportLatex("$$\na +\n b\n$$"), "a + b");
+    EXPECT_EQ(Parser::ImportLatex("\\[ \\dfrac{1}{2} \\]"), "\\frac{1}{2}");
+    EXPECT_EQ(Parser::ImportLatex("\\begin{equation}\n  E = mc^2 \\label{eq:e}\n"
+                                  "\\end{equation}"),
+              "E = mc^{2}");
+    EXPECT_EQ(Parser::ImportLatex("\\begin{align*}\n  a &= b \\\\\n  c &\\le d % note\n"
+                                  "\\end{align*}"),
+              "a = b \nc \\leq d");
+}
+
+TEST(ImportLatex,
+     UnwrapsTextAndFonts) {
+    EXPECT_EQ(Parser::ImportLatex("\\mathrm{d}x + \\operatorname{sin} y"), "dx + sin y");
+    EXPECT_EQ(Parser::ImportLatex("\\mathbb R"), "\\mathbb{R}");
+}
+
+TEST(ImportLatex,
+     KeepsMatrices) {
+    EXPECT_EQ(Parser::ImportLatex("\\begin{equation}\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 "
+                                  "\\end{pmatrix}\\end{equation}"),
+              "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}");
+}
+
+class ImportLatexMpp : public ::testing::TestWithParam<const char*> {};
+
+// Source M++ writes itself passes through unchanged.
+TEST_P(ImportLatexMpp,
+       LeavesMppSourceAlone) {
+    EXPECT_EQ(Parser::ImportLatex(GetParam()), GetParam());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Sources,
+    ImportLatexMpp,
+    ::testing::Values("plain text\nwith lines",
+                      "x = \\frac{-b}{2a} + \\sqrt[3]{\\alpha}",
+                      "e^{i\\pi} + 1 = 0",
+                      "\\begin{pmatrix} 1 & \\frac{1}{2} \\\\ \\theta & 0 \\end{pmatrix}",
+                      "\\{typed braces\\}",
+                      "x_{i} + \\norm{v} and \"a\\_b\"",
+                      "\\sum_{k=1}^{n} k + \\bigcup_{i \\in S}^{} A_{i}",
+                      "\\begin{table}[header=true] a & b \\\\ 1 & 2 \\end{table}",
+                      "x % 2 == 0",
+                      "\\abs{x}\\floor{y}"));
+
+TEST(Parser,
+     Binomial) {
+    EXPECT_EQ(RoundTrip("\\binom{n}{k}"), "\\binom{n}{k}");
+    EXPECT_EQ(Parser::ImportLatex("\\dbinom nk + \\tbinom{n}{2}"), "\\binom{n}{k} + \\binom{n}{2}");
+    EXPECT_EQ(Parser::ImportLatex("a\\;b"), "a b");
+}

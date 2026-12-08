@@ -1483,6 +1483,7 @@ private:
                 return type;
             }
             case Expr::Kind::BigOp: return CheckBigOp(expr);
+            case Expr::Kind::Tabulate: return CheckTabulate(expr);
             case Expr::Kind::TypeName:
                 Error(expr.text + " is a type; it can be used after ∈ (x ∈ " + expr.text +
                           " := …), or as " + expr.text + "* for a new list.",
@@ -2021,6 +2022,68 @@ private:
         return Type::Void;
     }
 
+    // The indices of a vector or matrix built entry by entry: a range a..b
+    // or a set of ℤ (checked for gaps when the program runs).
+    bool CheckIndexDomain(Expr& domain) {
+        if (domain.kind == Expr::Kind::Range && domain.args.size() == 3) {
+            Error("Indices can't skip any numbers, so they can't have a step: write a..b.",
+                  domain.ref);
+            return false;
+        }
+        const Type element = CheckDomain(domain, "An index");
+        if (element == Type::Error) {
+            return false;
+        }
+        if (element != Type::Int || domain.type == Type::Vector ||
+            (domain.kind != Expr::Kind::Range && !IsSet(domain.type))) {
+            Error("Indices are whole numbers without gaps, as in 1..n, but this is in " +
+                      TypeName(domain.type) + ".",
+                  domain.ref);
+            return false;
+        }
+        return true;
+    }
+
+    // v_{i ∈ 1..n} := f(i), M_{i ∈ 1..n, j ∈ 1..m} := f(i, j)
+    Type CheckTabulate(Expr& expr) {
+        const bool matrix = expr.text == "matrix";
+        Expr* columns = matrix ? expr.args[1].get() : nullptr;
+        Expr& body = matrix ? *columns->args[1] : *expr.args[1];
+        bool ok = CheckIndexDomain(*expr.args[0]);
+        scopes_.emplace_back();
+        auto bind = [&](const Expr& bound) {
+            if (FindBuiltinFunction(bound.var) || functions_.contains(bound.var)) {
+                Error(bound.var + " is a function; choose another name.", bound.varRef);
+            }
+            scopes_.back()[bound.var] = {Type::Int, false, true, bound.varRef};
+        };
+        bind(expr);
+        if (columns) {
+            if (columns->var == expr.var) {
+                Error("The row and column need different names, as in i and j.",
+                      columns->varRef);
+                ok = false;
+            }
+            ok &= CheckIndexDomain(*columns->args[0]);
+            bind(*columns);
+        }
+        const Type entry = CheckExpr(body);
+        scopes_.pop_back();
+        if (entry == Type::Error || !ok) {
+            return Type::Error;
+        }
+        if (!IsNumeric(entry)) {
+            Error("The entries of a " + std::string(matrix ? "matrix" : "vector") +
+                      " are real numbers, but this is in " + TypeName(entry) + ".",
+                  body.ref);
+            return Type::Error;
+        }
+        if (columns) {
+            columns->type = Type::Vector;
+        }
+        return matrix ? Type::Matrix : Type::Vector;
+    }
+
     // Σ and ∏ of numbers, ⋃ and ⋂ of sets.
     Type CheckBigOp(Expr& expr) {
         const bool numbers = expr.text == "sum" || expr.text == "prod";
@@ -2511,6 +2574,38 @@ private:
             }
             return Type::Real;
         }
+        if (name == "binom") {
+            const bool n = want(0, Type::Int, "whole numbers (ℤ)");
+            const bool k = want(1, Type::Int, "whole numbers (ℤ)");
+            return n && k ? Type::Int : Type::Error;
+        }
+        if (name == "random") {
+            return Type::Real;
+        }
+        if (name == "randint") {
+            const bool a = want(0, Type::Int, "whole numbers (ℤ)");
+            const bool b = want(1, Type::Int, "whole numbers (ℤ)");
+            return a && b ? Type::Int : Type::Error;
+        }
+        if (name == "poisson") {
+            return want(0, Type::Real, "an expected count λ (a real number)") ? Type::Int
+                                                                               : Type::Error;
+        }
+        if (name == "binomial") {
+            const bool n = want(0, Type::Int, "a whole number of tries (ℤ) first");
+            const bool p = want(1, Type::Real, "a chance p (a real number) second");
+            return n && p ? Type::Int : Type::Error;
+        }
+        if (name == "normal") {
+            const bool mean = want(0, Type::Real, "a real mean μ");
+            const bool sd = want(1, Type::Real, "a real standard deviation σ");
+            return mean && sd ? Type::Real : Type::Error;
+        }
+        if (name == "eigenvector") {
+            const bool matrix = want(0, Type::Matrix, "a matrix first");
+            const bool value = want(1, Type::Real, "an eigenvalue (a real number) second");
+            return matrix && value ? Type::Vector : Type::Error;
+        }
         if (name == "solve") {
             if (!want(0, Type::Matrix, "a matrix first")) return Type::Error;
             if (!IsArray(expr.args[1]->type)) {
@@ -2597,6 +2692,12 @@ private:
             case BuiltinFunction::Result::Void:
                 if (!statement) {
                     Error(expr.text + "(…) doesn't give a value.", expr.ref);
+                    return Type::Error;
+                }
+                if (expr.text == "seed" && expr.args[0]->type != Type::Int) {
+                    Error("seed needs a whole number (ℤ), but this is in " +
+                              TypeName(expr.args[0]->type) + ".",
+                          expr.args[0]->ref);
                     return Type::Error;
                 }
                 return Type::Void;

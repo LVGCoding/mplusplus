@@ -12,6 +12,7 @@
 #include "math/MatrixNode.h"
 #include "math/SubNode.h"
 #include "math/TextNode.h"
+#include "parser/parser.h"
 #include "raylib.h"
 
 #include <algorithm>
@@ -143,7 +144,8 @@ bool FileMpp::PasteText(std::string text) {
         return false;
     }
     FileMpp pasted;
-    pasted.SetSource(std::move(text));
+    // Text copied from a LaTeX document is rewritten into M++ first.
+    pasted.SetSource(Parser::ImportLatex(text));
     EditScope scope(*this, EditKind::OTHER);
     DeleteSelection();
     pendingDelete_.reset();

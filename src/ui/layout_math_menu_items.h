@@ -46,6 +46,11 @@ inline std::unique_ptr<EditorNode> MakeMathFrac() {
     return std::make_unique<FracNode>(std::make_unique<LineNode>(), std::make_unique<LineNode>());
 }
 
+inline std::unique_ptr<EditorNode> MakeMathBinom() {
+    return std::make_unique<FracNode>(
+        std::make_unique<LineNode>(), std::make_unique<LineNode>(), true);
+}
+
 inline std::unique_ptr<EditorNode> MakeMathExpo() {
     return std::make_unique<ExpoNode>(std::make_unique<LineNode>());
 }
@@ -129,6 +134,7 @@ inline const std::vector<MathMenuItem>& MathMenuItems() {
         std::vector<MathMenuItem> list = {
             {"\\exp", MakeMathExpo},
             {"\\frac", MakeMathFrac},
+            {"\\binom", MakeMathBinom},
             {"\\sqrt", MakeMathSqrt},
             {"\\sqrt[n]", MakeMathRoot},
             {"\\matrix", MakeMathMatrix("matrix")},

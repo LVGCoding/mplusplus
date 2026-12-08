@@ -1,0 +1,8 @@
+same seed, same number: true
+random mean near 1/2: true
+dice from 1 to 6: 1 6 true
+poisson mean near 2.5: true
+binomial mean near 3: true
+normal mean near 5: true
+0 7 0 3
+! Row 29: randint(a, b) needs a ≤ b, but 2 > 1

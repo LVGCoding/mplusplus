@@ -19,5 +19,6 @@
 #include "figure.hpp"
 #include "linalg.hpp"
 #include "print.hpp"
+#include "random.hpp"
 #include "scalar.hpp"
 #include "set.hpp"

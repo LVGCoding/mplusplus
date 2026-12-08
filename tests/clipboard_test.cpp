@@ -165,3 +165,15 @@ TEST(ClipboardMpp,
     EXPECT_EQ(file.SelectedText(), "keep");
     EXPECT_FALSE(file.CanUndo());
 }
+
+TEST(ClipboardMpp,
+     PastesLatexFromADocument) {
+    FileMpp file;
+    ASSERT_TRUE(file.PasteText("\\sum _{x\\in S} x"));
+    EXPECT_EQ(file.ContentText(), "\\sum_{x\\in S}^{} x");
+
+    FileMpp display;
+    ASSERT_TRUE(display.PasteText(
+        "\\[\n  \\left| \\displaystyle\\sum\\limits_{k=1}^n \\dfrac1k \\right|\n\\]"));
+    EXPECT_EQ(display.ContentText(), "\\abs{ \\sum_{k=1}^{n} \\frac{1}{k} }");
+}

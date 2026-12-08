@@ -187,4 +187,23 @@ T max(int at, T first, Rest... rest) {
     }
 }
 
+// \binom{n}{k}: the number of ways to choose k things from n. 0 when k is
+// outside 0..n.
+inline Int binom(int at, Int n, Int k) {
+    if (n < 0) {
+        fail_at(at, "binom(n, k) needs n ≥ 0, but n is " + to_text(n));
+    }
+    if (k < 0 || k > n) return 0;
+    k = std::min(k, n - k);
+    Int result = 1;
+    for (Int i = 1; i <= k; ++i) {
+        // result·(n−k+i) is always divisible by i; the product may not fit
+        // in ℤ even when the quotient does.
+        const __int128 next = static_cast<__int128>(result) * (n - k + i) / i;
+        if (next > std::numeric_limits<Int>::max()) overflow(at);
+        result = static_cast<Int>(next);
+    }
+    return result;
+}
+
 }  // namespace mpp

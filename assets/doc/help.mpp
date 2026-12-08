@@ -47,6 +47,7 @@
 % Type a backslash to open the math menu, then type part of a name to search it.
 % Up and Down choose, Enter or Tab inserts, Escape (or Backspace with an empty search) closes it.
 % The names are the usual LaTeX ones, so LaTeX you paste in works too: frac, sqrt, pmatrix, sum, alpha, in, mathbb...
+% Pasted LaTeX is tidied up: $...$, \left, \right, \displaystyle, \limits and spacing like \, are dropped, and x^2 becomes x^{2}.
 % Two backslashes in a row insert the solve symbol \setminus (see section 9).
 % You can also open it from the Insert menu.
 
@@ -150,6 +151,11 @@ sol := M \setminus b
 print(sol, M \cdot sol \approx b)
 % Also: M^{-1} (inverse), M^{\top} (transpose), M \cdot N, v \times w (cross), det(M), trace(M), rank(M), eigenvalues(M).
 % Pick entries with subscripts, counting from 1:   M_{1,2}   M_{2,*} (row 2)   M_{*,1} (column 1)   b_{1}
+% Build a vector or matrix entry by entry. The indices are a range or a set of whole numbers without gaps:
+T_{i \in 1..3, j \in 1..3} := \binom{i + j}{i}
+print(T)
+% eigenvectors(M) gives every eigenvector as a column; eigenvector(M, \lambda) gives the one for \lambda.
+% For a Markov chain P whose rows add up to 1, the stationary distribution is eigenvector(P^{\top}, 1) divided by its sum.
 
 
 % =====  10. Sets, sums and logic  =====
@@ -161,6 +167,10 @@ print(S \cup \{5\}, S \cap \{2, 9\}, 3 \in S, |S|)
 print(\sum_{k=1}^{100} k, \prod_{k=1}^{5} k)
 % For all and there exists (forall, exists):
 print(\forall x \in S : x > 0, \exists x \in S : x > 3)
+% Random numbers: random() is a real number from 0 up to 1; randint(a, b), poisson(\lambda ), binomial(n, p) and normal(\mu , \sigma ) draw from those distributions.
+% seed(n) makes every run give the same random numbers.
+seed(7)
+print(randint(1, 6), random() < 1, poisson(3) \geq 0)
 
 
 % =====  11. Text, lists, maps and structs  =====
