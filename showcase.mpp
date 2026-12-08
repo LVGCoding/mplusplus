@@ -1,15 +1,17 @@
 r:=5
 \mu:=5
 p:=.2
-% State = receptors bound when an action potential arrives: 0..r, so r+1 states (entry i+1 is state i).
-% From i: the r-i free receptors are each hit with chance 1-e^{-\mu /r}, then k of the i that were already bound release (Binomial(i, p)), so j-i+k of the free ones must bind.
-M_{i\in0..r,j\in0..r} :=\sum_{k=0}^{i}\binom{i}{k} *p^{k} *(1-p)^{i-k} *\binom{r-i}{j-i+k} *(1-e^{-\mu /r} )^{j-i+k} *(e^{-\mu /r} )^{r-j-k}
-% Calculate stationary distribution
-w:= eigenvector(M^{\top}, 1)
-\pi:=\frac{w}{\sum_{x\in1..r+1}^{} w_{x}}
+% Place Transition matrix here
 
-print("Part G theory",\frac{1}{\mu }\sum_{x\in0..r}^{} \pi _{x+1} *( x\frac{\mu }{r} +( r-x)(\frac{\mu }{r} +e^{-\mu /r} -1)))
-print("Part G theory",\sum_{x\in0..r}^{} \pi_{x+1}( 1-( e^{-\mu /r}( \frac{\mu}{r}+1))^{r-x} *( e^{-\mu /r}( \frac{\mu}{r}))^{x}))
+% Calculate stationary distribution get the 1 eigen vector of M transpose
+w:= 
+% Normalize w by dividing by the sum of the 1..r+1 items
+\pi:= 
+
+g := 
+h := 
+print("Part G theory", g)
+print("Part H theory", h)
 
 % Monte Carlo check: simulate the synapse one action potential at a time.
 seed(12345)
@@ -19,6 +21,11 @@ bound := 0
 released := 0
 wasted := 0
 wastefulSpikes := 0
+% Running averages every 1000 trials, for the figures.
+every := 1000
+shown := \mathbb{Z}*
+gSim := \mathbb{R}*
+hSim := \mathbb{R}*
 for t \in 1..burnIn + trials \{
     % The spike: each receptor is hit by a Poisson(\mu /r) number of neurotransmitters.
     spikeWaste := 0
@@ -40,7 +47,19 @@ for t \in 1..burnIn + trials \{
         released \leftarrow released + spikeTotal
         wasted \leftarrow wasted + spikeWaste
         if spikeWaste > 0 \{ wastefulSpikes \leftarrow wastefulSpikes + 1 \}
+        if (t - burnIn) mod every = 0 \{
+            shown.push(t - burnIn)
+            gSim.push(\frac{wasted}{released})
+            hSim.push(\frac{wastefulSpikes}{t - burnIn})
+        \}
     \}
 \}
 print("simulated fraction wasted:", \frac{wasted}{released})
 print("simulated P(next spike wastes one):", \frac{wastefulSpikes}{trials})
+
+partG := Figure<title = "Part G: Theory vs Simulation", xlabel = "Trial", ylabel = "g (waste per arrival)">
+partG.Line<x = [every, trials], y = [g, g], legend = "Theory", color = "red">
+partG.Line<x = shown, y = gSim, legend = "Simulation", color = "blue">
+partH := Figure<title = "Part H: Theory vs Simulation", xlabel = "Trial", ylabel = "h (probability of waste)">
+partH.Line<x = [every, trials], y = [h, h], legend = "Theory", color = "red">
+partH.Line<x = shown, y = hSim, legend = "Simulation", color = "blue">
