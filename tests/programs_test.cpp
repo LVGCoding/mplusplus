@@ -99,7 +99,8 @@ INSTANTIATE_TEST_SUITE_P(All, Programs, ::testing::ValuesIn([] {
                              std::vector<std::string> names;
                              for (const auto& entry :
                                   std::filesystem::directory_iterator(ProgramsDir())) {
-                                 if (entry.path().extension() == ".mpp") {
+                                 if (entry.path().extension() == ".mpp" &&
+                                     !entry.path().filename().string().starts_with("._")) {
                                      names.push_back(entry.path().stem().string());
                                  }
                              }

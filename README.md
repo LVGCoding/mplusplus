@@ -67,9 +67,16 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
+CMake build directories contain paths and compiler settings specific to the
+machine that created them. After moving the project or switching operating
+systems, use a new build directory (for example, `cmake -B build/macos`) or
+remove the old build directory before configuring again.
+
 ## Testing
 
 Unit tests use [GoogleTest](https://github.com/google/googletest). CMake uses a system install if it finds one, otherwise it downloads it.
+To bypass an incompatible system GoogleTest installation, configure with
+`-DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON` to use the pinned source version instead.
 
 ```sh
 ./test.sh                 # build and run every test

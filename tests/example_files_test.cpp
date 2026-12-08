@@ -16,7 +16,8 @@ TEST(ExampleFiles, RoundTrip) {
     const std::filesystem::path dir = std::filesystem::path(MPP_SOURCE_DIR) / "example";
     int checked = 0;
     for (const auto& entry : std::filesystem::directory_iterator(dir)) {
-        if (entry.path().extension() != ".mpp") {
+        if (entry.path().extension() != ".mpp" ||
+            entry.path().filename().string().starts_with("._")) {
             continue;
         }
         std::ifstream file(entry.path(), std::ios::binary);

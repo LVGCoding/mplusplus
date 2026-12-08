@@ -161,6 +161,8 @@ file(COPY ${boost_math_SOURCE_DIR}/include/boost DESTINATION ${MPP_RUNTIME_INCLU
 # headers: Clang validates them when loading the runtime's precompiled header.
 file(GLOB MPP_RUNTIME_HEADERS CONFIGURE_DEPENDS
   ${CMAKE_CURRENT_SOURCE_DIR}/runtime/include/mpp/*.hpp)
+# macOS creates AppleDouble metadata files on shared/non-native filesystems.
+list(FILTER MPP_RUNTIME_HEADERS EXCLUDE REGEX "/\\._[^/]*$")
 add_custom_target(mplusplus_copy_runtime
   COMMAND ${CMAKE_COMMAND} -E make_directory ${MPP_RUNTIME_INCLUDE_DIR}/mpp
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -284,6 +286,7 @@ if(MPLUSPLUS_BUILD_TESTS)
   # New test files: drop a *_test.cpp file into tests/ and re-run CMake.
   file(GLOB MPLUSPLUS_TEST_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/*_test.cpp)
+  list(FILTER MPLUSPLUS_TEST_SOURCES EXCLUDE REGEX "/\\._[^/]*$")
 
   add_executable(mplusplus_tests ${MPLUSPLUS_TEST_SOURCES})
   target_include_directories(mplusplus_tests PRIVATE tests)
